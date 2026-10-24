@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>悬浮球</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      background: transparent;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      user-select: none;
+      -webkit-app-region: drag;
+    }
+    .ball-wrap {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .ball {
+      width: 120px;
+      height: 120px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #1890ff, #722ed1);
+      box-shadow: 0 6px 24px rgba(24,144,255,0.5);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      cursor: pointer;
+      -webkit-app-region: no-drag;
+      transition: transform 0.15s;
+    }
+    .ball:hover { transform: scale(1.05); }
+    .ball .num { font-size: 22px; font-weight: 700; line-height: 1; }
+    .ball .label { font-size: 11px; opacity: 0.9; margin-top: 4px; }
+    .actions {
+      display: flex;
+      gap: 6px;
+      margin-top: 10px;
+      -webkit-app-region: no-drag;
+    }
+    .actions button {
+      border: none;
+      border-radius: 50%;
+      width: 34px; height: 34px;
+      font-size: 15px;
+      cursor: pointer;
+      background: #fff;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+      color: #333;
+      display: flex; align-items: center; justify-content: center;
+      transition: transform 0.1s;
+    }
+    .actions button:hover { transform: scale(1.1); }
+    .actions button.danger { background: #ff4d4f; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="ball-wrap">
+    <div class="ball" id="ball" title="显示主界面">
+      <div class="num" id="fb-count">0</div>
+      <div class="label">下载中</div>
+    </div>
+    <div class="actions">
+      <button id="fb-pause" title="暂停所有">⏸</button>
+      <button id="fb-main" title="主界面">🏠</button>
+      <button id="fb-quit" class="danger" title="退出程序">✕</button>
+    </div>
+  </div>
+  <script>
+    const ball = document.getElementById('ball');
+    const countEl = document.getElementById('fb-count');
+
+    // 显示主界面
+    ball.addEventListener('click', () => window.api.floatball.showMain());
+    document.getElementById('fb-main').addEventListener('click', () => window.api.floatball.showMain());
+
+    // 暂停所有下载
+    document.getElementById('fb-pause').addEventListener('click', async () => {
+      const n = await window.api.floatball.pauseAll();
+    });
+
+    // 退出：直接关闭悬浮球（不影响主程序）
+    document.getElementById('fb-quit').addEventListener('click', () => {
+      window.api.floatball.toggle();
+    });
+
+    // 监听下载状态，更新计数
+    function updateCount() {
+      window.api.download.getActiveCount().then(({ active }) => {
+        countEl.textContent = String(active);
+      });
+    }
+
+    window.api.download.onCount((data) => {
+      countEl.textContent = String(data.active || 0);
+    });
+
+    // 初始 + 定期刷新
+    updateCount();
+    setInterval(updateCount, 2000);
+  </script>
+</body>
+</html>

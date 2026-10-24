@@ -1,0 +1,187 @@
+/**
+ * UI 冒烟测试：加载真实主进程（含 IPC 注册），检查页面元素与 preload API
+ * 运行：electron tests/smoke.js
+ */
+const { app, BrowserWindow } = require('electron');
+const path = require('path');
+
+// 加载真实主进程：注册全部 IPC handler、创建窗口
+require('../main.js');
+
+app.whenReady().then(async () => {
+  // 等待 main.js 创建窗口并加载页面
+  await new Promise((r) => setTimeout(r, 2500));
+
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) {
+    console.log('❌ 未找到主窗口');
+    app.exit(1);
+    return;
+  }
+
+  const errors = [];
+  win.webContents.on('console-message', (e, level, message) => {
+    // 3 = error，只收集真正的错误
+    if (level >= 3) errors.push(message);
+  });
+
+  // 等待脚本执行完毕
+  await new Promise((r) => setTimeout(r, 800));
+
+  const checks = await win.webContents.executeJavaScript(`(async () => {
+    const q = (s) => document.querySelector(s);
+    const api = window.api || {};
+    let cfg = null;
+    try { cfg = await api.config.get(); } catch (e) { cfg = 'ERR:' + e.message; }
+    let media = null;
+    try { media = await api.browser.getMedia(); } catch (e) { media = 'ERR:' + e.message; }
+    return {
+      navTabs: document.querySelectorAll('.nav-tab').length,
+      pages: {
+        downloader: !!q('#page-downloader'),
+        browser: !!q('#page-browser'),
+        converter: !!q('#page-converter'),
+        toolkit: !!q('#page-toolkit'),
+      },
+      webview: !!q('#bw-webview'),
+      converterUI: {
+        addFiles: !!q('#conv-add-files'),
+        format: !!q('#conv-format'),
+        subMode: !!q('#conv-sub-mode'),
+        startAll: !!q('#conv-start-all'),
+        stopAll: !!q('#conv-stop-all'),
+      },
+      browserUI: {
+        url: !!q('#bw-url'),
+        mediaPanel: !!q('#bw-media-panel'),
+        downloadPage: !!q('#bw-download-page'),
+      },
+      apiFns: {
+        converterStart: typeof api.converter?.start,
+        converterAddFiles: typeof api.converter?.addFiles,
+        converterOnProgress: typeof api.converter?.onProgress,
+        browserOnMedia: typeof api.browser?.onMediaDetected,
+        browserGetMedia: typeof api.browser?.getMedia,
+        downloadStart: typeof api.download?.start,
+        cookiesExtract: typeof api.cookies?.extract,
+      },
+      oneClickUI: {
+        button: !!q('#btn-oneclick'),
+        batchButton: !!q('#btn-batch'),
+        modal: !!q('#oneclick-modal'),
+        batchModal: !!q('#batch-modal'),
+      },
+      toolkit: {
+        container: !!q('#tk-container'),
+        cards: document.querySelectorAll('.tk-card').length,
+        available: document.querySelectorAll('.tk-card.available').length,
+      },
+      toolsUI: {
+        renameModal: !!q('#rename-modal'),
+        cleanModal: !!q('#clean-modal'),
+        diagModal: !!q('#diag-modal'),
+        logModal: !!q('#log-modal'),
+        floatballBtn: !!q('#btn-floatball'),
+        openTool: typeof window.openTool,
+      },
+      toolsApi: {
+        renamePreview: typeof api.tools?.renamePreview,
+        cleanScan: typeof api.tools?.cleanScan,
+        diagnoseRun: typeof api.tools?.diagnoseRun,
+        logGet: typeof api.tools?.logGet,
+        floatballToggle: typeof api.floatball?.toggle,
+      },
+      licenseUI: {
+        level: !!q('#lic-level'),
+        machine: !!q('#lic-machine'),
+        input: !!q('#lic-input'),
+        activateBtn: !!q('#lic-activate'),
+        serverEnabled: !!q('#lic-server-enabled'),
+        serverUrl: !!q('#lic-server-url'),
+        serverKey: !!q('#lic-server-key'),
+      },
+      licenseApi: {
+        get: typeof api.license?.get,
+        activate: typeof api.license?.activate,
+        refreshOnline: typeof api.license?.refreshOnline,
+      },
+      downloaderHelpers: {
+        xgetStartDownload: typeof window.xgetStartDownload,
+        xgetOneClickDownload: typeof window.xgetOneClickDownload,
+      },
+      configOk: cfg && typeof cfg === 'object' && !!cfg.downloadDir,
+      mediaOk: Array.isArray(media),
+      xgetAnalyzeUrl: typeof window.xgetAnalyzeUrl,
+    };
+  })()`);
+
+  console.log('=== UI 冒烟测试结果 ===');
+  console.log(JSON.stringify(checks, null, 2));
+  if (errors.length) {
+    console.log('--- 渲染进程错误 ---');
+    errors.forEach((e) => console.log(' !', e));
+  }
+
+  const ok =
+    checks.navTabs === 4 &&
+    checks.webview &&
+    checks.converterUI.startAll &&
+    checks.browserUI.mediaPanel &&
+    checks.apiFns.converterStart === 'function' &&
+    checks.apiFns.browserOnMedia === 'function' &&
+    checks.apiFns.downloadStart === 'function' &&
+    checks.apiFns.cookiesExtract === 'function' &&
+    checks.xgetAnalyzeUrl === 'function' &&
+    checks.oneClickUI.button &&
+    checks.oneClickUI.batchButton &&
+    checks.oneClickUI.modal &&
+    checks.oneClickUI.batchModal &&
+    checks.toolkit.cards >= 4 &&
+    checks.toolkit.available >= 8 &&
+    checks.toolsUI.renameModal &&
+    checks.toolsUI.cleanModal &&
+    checks.toolsUI.diagModal &&
+    checks.toolsUI.logModal &&
+    checks.toolsUI.floatballBtn &&
+    checks.toolsUI.openTool === 'function' &&
+    checks.toolsApi.renamePreview === 'function' &&
+    checks.toolsApi.cleanScan === 'function' &&
+    checks.toolsApi.diagnoseRun === 'function' &&
+    checks.toolsApi.logGet === 'function' &&
+    checks.toolsApi.floatballToggle === 'function' &&
+    checks.licenseUI.level &&
+    checks.licenseUI.machine &&
+    checks.licenseUI.input &&
+    checks.licenseUI.activateBtn &&
+    checks.licenseUI.serverEnabled &&
+    checks.licenseUI.serverUrl &&
+    checks.licenseUI.serverKey &&
+    checks.licenseApi.get === 'function' &&
+    checks.licenseApi.activate === 'function' &&
+    checks.licenseApi.refreshOnline === 'function' &&
+    checks.downloaderHelpers.xgetStartDownload === 'function' &&
+    checks.downloaderHelpers.xgetOneClickDownload === 'function' &&
+    checks.configOk === true &&
+    checks.mediaOk === true &&
+    errors.length === 0;
+
+  console.log('\n结论:', ok ? '通过 ✅' : '失败 ❌');
+
+  // ===== 悬浮球窗口验证 =====
+  try {
+    const before = BrowserWindow.getAllWindows().length;
+    const fbResult = await win.webContents.executeJavaScript(`window.api.floatball.toggle()`);
+    await new Promise((r) => setTimeout(r, 1200));
+    const after = BrowserWindow.getAllWindows().length;
+    console.log(`悬浮球: 切换前 ${before} 窗口, 切换后 ${after} 窗口, toggle返回 ${fbResult}`);
+    if (after > before) {
+      // 关闭悬浮球
+      await win.webContents.executeJavaScript(`window.api.floatball.toggle()`);
+      await new Promise((r) => setTimeout(r, 600));
+    }
+  } catch (e) {
+    console.log('悬浮球验证异常:', e.message);
+  }
+
+  setTimeout(() => app.exit(ok ? 0 : 1), 300);
+});

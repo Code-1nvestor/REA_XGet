@@ -1,0 +1,1065 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>XGet Clone</title>
+  <style>
+    /* ===== 全局变量（主题） ===== */
+    :root {
+      --bg-primary: #ffffff;
+      --bg-secondary: #f5f5f5;
+      --bg-tertiary: #e8e8e8;
+      --text-primary: #333333;
+      --text-secondary: #666666;
+      --text-muted: #999999;
+      --accent: #1890ff;
+      --accent-hover: #40a9ff;
+      --success: #52c41a;
+      --warning: #faad14;
+      --danger: #ff4d4f;
+      --border: #d9d9d9;
+      --shadow: rgba(0,0,0,0.08);
+    }
+    [data-theme="dark"] {
+      --bg-primary: #1f1f1f;
+      --bg-secondary: #2a2a2a;
+      --bg-tertiary: #353535;
+      --text-primary: #e8e8e8;
+      --text-secondary: #b0b0b0;
+      --text-muted: #777777;
+      --accent: #177ddc;
+      --accent-hover: #1890ff;
+      --success: #49aa19;
+      --warning: #d89614;
+      --danger: #d4380d;
+      --border: #444444;
+      --shadow: rgba(0,0,0,0.3);
+    }
+
+    /* ===== 基础重置 ===== */
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-size: 14px;
+      overflow: hidden;
+      height: 100vh;
+      user-select: none;
+    }
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      border-radius: 4px;
+      padding: 6px 14px;
+      font-size: 13px;
+      transition: all 0.2s;
+    }
+    button:hover { opacity: 0.85; }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-default { background: var(--bg-tertiary); color: var(--text-primary); }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-small { padding: 3px 8px; font-size: 12px; }
+    input, select {
+      font-family: inherit;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+
+    /* ===== 顶部导航栏 ===== */
+    #topbar {
+      display: flex;
+      align-items: center;
+      height: 48px;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+      padding: 0 12px;
+      gap: 8px;
+      -webkit-app-region: drag;
+    }
+    #topbar .logo {
+      font-weight: 600;
+      font-size: 15px;
+      margin-right: 16px;
+      white-space: nowrap;
+    }
+    #nav-tabs {
+      display: flex;
+      gap: 2px;
+      -webkit-app-region: no-drag;
+    }
+    .nav-tab {
+      padding: 6px 16px;
+      border-radius: 4px;
+      cursor: pointer;
+      color: var(--text-secondary);
+      font-size: 13px;
+      transition: all 0.2s;
+    }
+    .nav-tab:hover { background: var(--bg-tertiary); }
+    .nav-tab.active { background: var(--accent); color: #fff; }
+    #topbar-right {
+      margin-left: auto;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      -webkit-app-region: no-drag;
+    }
+    #topbar-right .icon-btn {
+      width: 32px; height: 32px;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 4px; cursor: pointer;
+      font-size: 16px;
+    }
+    #topbar-right .icon-btn:hover { background: var(--bg-tertiary); }
+
+    /* ===== 主内容区 ===== */
+    #content { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+    .page { display: none; flex: 1; overflow-y: auto; }
+    .page.active { display: flex; flex-direction: column; }
+
+    /* ===== 下载器页面 ===== */
+    #page-downloader { padding: 0; }
+    .dl-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 16px;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+    }
+    .dl-toolbar .url-input {
+      flex: 1;
+      max-width: 500px;
+    }
+    .dl-stats {
+      margin-left: auto;
+      display: flex;
+      gap: 16px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .dl-list-wrap { flex: 1; overflow-y: auto; padding: 8px 16px; }
+    .dl-section-title {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin: 12px 0 6px;
+      font-weight: 600;
+    }
+    .dl-item {
+      display: flex;
+      gap: 12px;
+      padding: 10px 12px;
+      background: var(--bg-secondary);
+      border-radius: 6px;
+      margin-bottom: 6px;
+      border: 1px solid transparent;
+      transition: border 0.2s;
+    }
+    .dl-item:hover { border-color: var(--border); }
+    .dl-thumb {
+      width: 120px; height: 68px;
+      border-radius: 4px;
+      object-fit: cover;
+      background: var(--bg-tertiary);
+      flex-shrink: 0;
+    }
+    .dl-info { flex: 1; min-width: 0; }
+    .dl-title {
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 4px;
+    }
+    .dl-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .dl-progress-bar {
+      height: 4px;
+      background: var(--bg-tertiary);
+      border-radius: 2px;
+      overflow: hidden;
+      margin-bottom: 6px;
+    }
+    .dl-progress-fill {
+      height: 100%;
+      background: var(--accent);
+      transition: width 0.3s;
+    }
+    .dl-progress-fill.completed { background: var(--success); }
+    .dl-progress-fill.failed { background: var(--danger); }
+    .dl-actions { display: flex; gap: 4px; align-items: center; }
+    .dl-status {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-weight: 500;
+    }
+    .dl-status.downloading { background: rgba(24,144,255,0.1); color: var(--accent); }
+    .dl-status.completed { background: rgba(82,196,26,0.1); color: var(--success); }
+    .dl-status.failed { background: rgba(255,77,79,0.1); color: var(--danger); }
+    .dl-status.paused { background: rgba(250,173,20,0.1); color: var(--warning); }
+    .dl-status.waiting { background: var(--bg-tertiary); color: var(--text-muted); }
+    .dl-status.analyzing { background: rgba(24,144,255,0.1); color: var(--accent); }
+    .dl-status.merging { background: rgba(250,173,20,0.1); color: var(--warning); }
+    .dl-empty {
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--text-muted);
+    }
+    .dl-empty .icon { font-size: 48px; margin-bottom: 12px; }
+
+    /* ===== 解析结果弹窗（含批量/一键下载/工具弹窗，共用样式） ===== */
+    #parse-modal, #batch-modal, #oneclick-modal,
+    #rename-modal, #clean-modal, #diag-modal, #log-modal {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.4);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    #parse-modal.show, #batch-modal.show, #oneclick-modal.show,
+    #rename-modal.show, #clean-modal.show, #diag-modal.show, #log-modal.show { display: flex; }
+    .parse-dialog {
+      background: var(--bg-primary);
+      border-radius: 8px;
+      width: 560px;
+      max-height: 80vh;
+      overflow-y: auto;
+      box-shadow: 0 8px 32px var(--shadow);
+      padding: 20px;
+    }
+    .parse-dialog h3 { margin-bottom: 12px; }
+    textarea {
+      font-family: inherit;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-size: 13px;
+      outline: none;
+    }
+    textarea:focus { border-color: var(--accent); }
+    #btn-oneclick.active {
+      background: var(--accent);
+      color: #fff;
+      border: 1px solid var(--accent);
+    }
+    .parse-video-info { display: flex; gap: 12px; margin-bottom: 16px; }
+    .parse-video-info img { width: 160px; height: 90px; border-radius: 4px; object-fit: cover; }
+    .parse-video-info .info { flex: 1; }
+    .parse-video-info .title { font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+    .parse-video-info .meta { font-size: 12px; color: var(--text-muted); }
+    .parse-formats { margin-bottom: 16px; }
+    .parse-formats label { display: block; font-size: 12px; margin-bottom: 4px; color: var(--text-secondary); }
+    .parse-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+    /* ===== 浏览器页面（占位） ===== */
+    #page-browser {
+      align-items: stretch;
+      justify-content: flex-start;
+      color: var(--text-primary);
+    }
+    .placeholder { text-align: center; }
+    .placeholder .icon { font-size: 56px; margin-bottom: 12px; }
+    .placeholder .title { font-size: 16px; margin-bottom: 4px; color: var(--text-secondary); }
+    .placeholder .desc { font-size: 12px; }
+
+    /* ===== 内嵌浏览器 ===== */
+    .browser-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 12px;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .browser-toolbar .icon-btn {
+      width: 28px; height: 28px;
+      display: flex; align-items: center; justify-content: center;
+      border-radius: 4px; cursor: pointer; font-size: 15px;
+      color: var(--text-secondary);
+    }
+    .browser-toolbar .icon-btn:hover { background: var(--bg-tertiary); }
+    .bw-url {
+      flex: 1;
+      font-size: 13px;
+      border-radius: 14px;
+      padding: 6px 14px;
+    }
+    .browser-body {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      position: relative;
+    }
+    #bw-webview {
+      flex: 1;
+      border: none;
+      background: #fff;
+    }
+    .media-panel {
+      width: 280px;
+      border-left: 1px solid var(--border);
+      background: var(--bg-secondary);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+    .media-panel.hidden { display: none; }
+    .media-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+    }
+    .media-list { flex: 1; overflow-y: auto; padding: 8px; }
+    .media-item {
+      background: var(--bg-primary);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+      margin-bottom: 6px;
+      font-size: 11px;
+    }
+    .media-item .m-url {
+      color: var(--text-secondary);
+      word-break: break-all;
+      max-height: 44px;
+      overflow: hidden;
+      margin-bottom: 6px;
+      font-family: Consolas, monospace;
+      font-size: 10px;
+    }
+    .media-item .m-meta { color: var(--text-muted); margin-bottom: 6px; }
+    .media-empty {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12px;
+      padding: 24px 12px;
+      line-height: 1.8;
+    }
+
+    /* ===== 视频转换器 ===== */
+    #page-converter {
+      align-items: stretch;
+      justify-content: flex-start;
+      color: var(--text-primary);
+    }
+    .conv-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .conv-toolbar label {
+      font-size: 12px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .conv-output { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+    .conv-output input { width: 220px; font-size: 12px; }
+    .conv-list { flex: 1; overflow-y: auto; padding: 10px 14px; }
+    .conv-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      background: var(--bg-secondary);
+      border-radius: 6px;
+      margin-bottom: 6px;
+      border: 1px solid transparent;
+    }
+    .conv-item:hover { border-color: var(--border); }
+    .conv-file-icon {
+      width: 40px; height: 40px;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--bg-tertiary);
+      border-radius: 6px;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+    .conv-info { flex: 1; min-width: 0; }
+    .conv-name {
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      margin-bottom: 3px;
+    }
+    .conv-meta {
+      font-size: 11px;
+      color: var(--text-muted);
+      display: flex;
+      gap: 10px;
+      margin-bottom: 5px;
+    }
+    .conv-progress {
+      height: 4px;
+      background: var(--bg-tertiary);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .conv-progress-fill {
+      height: 100%;
+      width: 0;
+      background: var(--accent);
+      transition: width 0.3s;
+    }
+    .conv-progress-fill.completed { background: var(--success); }
+    .conv-progress-fill.failed { background: var(--danger); }
+    .conv-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+    .conv-status {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 10px;
+      white-space: nowrap;
+    }
+    .conv-status.pending { background: var(--bg-tertiary); color: var(--text-muted); }
+    .conv-status.converting { background: rgba(24,144,255,0.1); color: var(--accent); }
+    .conv-status.completed { background: rgba(82,196,26,0.1); color: var(--success); }
+    .conv-status.failed { background: rgba(255,77,79,0.1); color: var(--danger); }
+    .conv-empty {
+      text-align: center;
+      padding: 60px 20px;
+      color: var(--text-muted);
+    }
+    .conv-empty .icon { font-size: 48px; margin-bottom: 12px; }
+
+    /* 工具包页 */
+    #page-toolkit {
+      align-items: stretch;
+      justify-content: flex-start;
+      color: var(--text-primary);
+      overflow-y: auto;
+    }
+    .tk-container {
+      padding: 20px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 14px;
+      align-content: start;
+    }
+    .tk-card {
+      background: var(--bg-secondary);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px 16px;
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+      position: relative;
+    }
+    .tk-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent);
+      box-shadow: 0 4px 14px var(--shadow);
+    }
+    .tk-card .tk-icon {
+      width: 42px; height: 42px;
+      border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 20px;
+      margin-bottom: 10px;
+    }
+    .tk-card .tk-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+    .tk-card .tk-desc {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.6;
+    }
+    .tk-card .tk-badge {
+      position: absolute;
+      top: 12px; right: 12px;
+      font-size: 10px;
+      padding: 2px 8px;
+      border-radius: 10px;
+      background: var(--bg-tertiary);
+      color: var(--text-muted);
+    }
+    .tk-card.available .tk-badge { background: rgba(82,196,26,0.12); color: var(--success); }
+    .tk-card.disabled { opacity: 0.55; cursor: not-allowed; }
+    .tk-card.disabled:hover { transform: none; border-color: var(--border); box-shadow: none; }
+    .tk-card.disabled .tk-badge { background: rgba(250,173,20,0.12); color: var(--warning); }
+
+    /* 工具弹窗内部元素 */
+    .diag-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .diag-item:last-child { border-bottom: none; }
+    .diag-item .dot { font-size: 14px; flex-shrink: 0; }
+    .diag-item .name { flex-shrink: 0; width: 110px; font-weight: 500; }
+    .diag-item .detail { flex: 1; color: var(--text-muted); font-size: 12px; word-break: break-all; }
+    .clean-cat {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin-bottom: 8px;
+    }
+    .clean-cat input { margin: 0; }
+    .clean-cat .name { font-weight: 500; flex-shrink: 0; }
+    .clean-cat .size { color: var(--text-muted); font-size: 12px; margin-left: auto; }
+    .log-line { white-space: pre-wrap; word-break: break-all; }
+    .log-line.info { color: var(--text-secondary); }
+    .log-line.warn { color: var(--warning); }
+    .log-line.error { color: var(--danger); }
+
+    /* ===== 设置弹窗 ===== */
+    #settings-modal {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.4);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    #settings-modal.show { display: flex; }
+    .settings-dialog {
+      background: var(--bg-primary);
+      border-radius: 8px;
+      width: 480px;
+      max-height: 80vh;
+      overflow-y: auto;
+      box-shadow: 0 8px 32px var(--shadow);
+      padding: 20px;
+    }
+    .settings-dialog h3 { margin-bottom: 16px; }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .setting-row:last-child { border-bottom: none; }
+    .setting-row .label { font-size: 13px; }
+    .setting-row .desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .setting-row .control { display: flex; gap: 8px; align-items: center; }
+
+    /* ===== 提示 ===== */
+    #toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--bg-tertiary);
+      color: var(--text-primary);
+      padding: 8px 20px;
+      border-radius: 6px;
+      font-size: 13px;
+      box-shadow: 0 4px 12px var(--shadow);
+      display: none;
+      z-index: 2000;
+    }
+    #toast.show { display: block; }
+    #toast.success { background: var(--success); color: #fff; }
+    #toast.error { background: var(--danger); color: #fff; }
+
+    /* ===== 滚动条 ===== */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+  </style>
+</head>
+<body>
+  <!-- ===== 顶部导航栏 ===== -->
+  <div id="topbar">
+    <div class="logo">XGet Clone</div>
+    <div id="nav-tabs">
+      <div class="nav-tab active" data-page="downloader">下载</div>
+      <div class="nav-tab" data-page="browser">浏览器</div>
+      <div class="nav-tab" data-page="converter">转换</div>
+      <div class="nav-tab" data-page="toolkit">工具包</div>
+    </div>
+    <div id="topbar-right">
+      <div class="icon-btn" id="btn-paste" title="粘贴链接">📋</div>
+      <div class="icon-btn" id="btn-floatball" title="显示/隐藏悬浮球">🔮</div>
+      <div class="icon-btn" id="btn-settings" title="设置">⚙️</div>
+      <div class="icon-btn" id="btn-theme" title="切换主题">🎨</div>
+    </div>
+  </div>
+
+  <!-- ===== 主内容区 ===== -->
+  <div id="content">
+    <!-- 下载器页面 -->
+    <div id="page-downloader" class="page active">
+      <div class="dl-toolbar">
+        <input type="text" class="url-input" id="url-input" placeholder="粘贴视频链接..." />
+        <button class="btn-primary" id="btn-analyze">解析</button>
+        <button class="btn-default" id="btn-batch" title="批量下载多个链接">批量</button>
+        <button class="btn-default" id="btn-oneclick" title="一键下载模式">一键下载</button>
+        <div class="dl-stats">
+          <span id="stat-downloading">下载中: 0</span>
+          <span id="stat-completed">已完成: 0</span>
+        </div>
+      </div>
+      <div class="dl-list-wrap" id="dl-list">
+        <div class="dl-empty" id="dl-empty">
+          <div class="icon">📥</div>
+          <div>暂无下载任务</div>
+          <div style="font-size:12px;margin-top:8px;">粘贴视频链接后点击"解析"开始下载</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 浏览器页面 -->
+    <div id="page-browser" class="page">
+      <div class="browser-toolbar">
+        <div class="icon-btn" id="bw-back" title="后退">←</div>
+        <div class="icon-btn" id="bw-forward" title="前进">→</div>
+        <div class="icon-btn" id="bw-reload" title="刷新">⟳</div>
+        <div class="icon-btn" id="bw-home" title="主页">⌂</div>
+        <input type="text" id="bw-url" class="bw-url" placeholder="输入网址或搜索内容，回车打开..." />
+        <button class="btn-primary btn-small" id="bw-download-page">下载此页</button>
+        <button class="btn-default btn-small" id="bw-toggle-media">媒体 <span id="bw-media-count">0</span></button>
+      </div>
+      <div class="browser-body">
+        <webview id="bw-webview" src="./newtab.html" partition="persist:xget-browser" allowpopups></webview>
+        <aside id="bw-media-panel" class="media-panel hidden">
+          <div class="media-panel-head">
+            <span>检测到的媒体</span>
+            <button class="btn-default btn-small" id="bw-media-clear">清空</button>
+          </div>
+          <div id="bw-media-list" class="media-list">
+            <div class="media-empty">播放网页视频后<br/>此处会自动出现可下载地址</div>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- 转换页面 -->
+    <div id="page-converter" class="page">
+      <div class="conv-toolbar">
+        <button class="btn-primary btn-small" id="conv-add-files">+ 添加视频</button>
+        <button class="btn-default btn-small" id="conv-add-folder">+ 添加目录</button>
+        <label>输出格式
+          <select id="conv-format">
+            <option value="mp4">MP4</option>
+            <option value="mkv">MKV</option>
+            <option value="mov">MOV</option>
+            <option value="avi">AVI</option>
+            <option value="mp3">MP3</option>
+          </select>
+        </label>
+        <label>字幕
+          <select id="conv-sub-mode">
+            <option value="none">无</option>
+            <option value="soft">软字幕</option>
+            <option value="burn">硬字幕</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="conv-hwaccel" /> 硬件加速</label>
+        <div class="conv-output">
+          <input type="text" id="conv-output-dir" readonly placeholder="与源文件相同目录" />
+          <button class="btn-default btn-small" id="conv-choose-output">选择</button>
+          <button class="btn-default btn-small" id="conv-clear-output">默认</button>
+        </div>
+        <button class="btn-success btn-small" id="conv-start-all">转换所有</button>
+        <button class="btn-danger btn-small" id="conv-stop-all">停止</button>
+      </div>
+      <div id="conv-list" class="conv-list">
+        <div class="conv-empty" id="conv-empty">
+          <div class="icon">🎬</div>
+          <div>还没有待转换的视频</div>
+          <div style="font-size:12px;margin-top:8px;">点击「+ 添加视频」选择文件，或「+ 添加目录」批量导入</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 工具包页面 -->
+    <div id="page-toolkit" class="page">
+      <div class="tk-container" id="tk-container"></div>
+    </div>
+  </div>
+
+  <!-- ===== 解析结果弹窗 ===== -->
+  <div id="parse-modal">
+    <div class="parse-dialog">
+      <h3>选择下载选项</h3>
+      <div id="parse-content"></div>
+      <div class="parse-actions">
+        <button class="btn-default" id="parse-cancel">取消</button>
+        <button class="btn-primary" id="parse-download">开始下载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 批量下载弹窗 ===== -->
+  <div id="batch-modal">
+    <div class="parse-dialog">
+      <h3>批量下载</h3>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
+        每行粘贴一个链接，或粘贴包含多个链接的文本，将自动提取所有视频地址
+      </div>
+      <textarea id="batch-input" rows="8" style="width:100%;resize:vertical;font-size:12px;font-family:Consolas,monospace;" placeholder="https://example.com/video1&#10;https://example.com/video2&#10;..."></textarea>
+      <div class="parse-actions" style="margin-top:12px;">
+        <button class="btn-default" id="batch-cancel">取消</button>
+        <button class="btn-primary" id="batch-start">开始批量下载</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 一键下载设置弹窗 ===== -->
+  <div id="oneclick-modal">
+    <div class="parse-dialog">
+      <h3>一键下载模式</h3>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">
+        开启后粘贴链接将直接按预设参数下载，无需逐项选择
+      </div>
+      <div class="setting-row">
+        <div><div class="label">质量</div></div>
+        <div class="control">
+          <select id="oc-quality">
+            <option value="best">原始质量</option>
+            <option value="best[height<=2160]">4K</option>
+            <option value="best[height<=1440]">2K</option>
+            <option value="best[height<=1080]">1080P</option>
+            <option value="best[height<=720]">720P</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div><div class="label">格式</div></div>
+        <div class="control">
+          <select id="oc-format">
+            <option value="original">原始格式</option>
+            <option value="mp3">MP3（仅音频）</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div><div class="label">字幕</div></div>
+        <div class="control">
+          <select id="oc-subtitle">
+            <option value="none">不下载字幕</option>
+            <option value="subtitle">下载字幕</option>
+            <option value="only-subtitle">仅下载字幕</option>
+            <option value="auto">AI 自动生成字幕</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row" id="oc-lang-row">
+        <div><div class="label">字幕语言</div></div>
+        <div class="control">
+          <select id="oc-subtitle-lang">
+            <option value="all">所有可用字幕</option>
+            <option value="zh">简体中文</option>
+            <option value="en">英语</option>
+            <option value="ja">日语</option>
+            <option value="ko">韩语</option>
+            <option value="fr">法语</option>
+            <option value="de">德语</option>
+            <option value="es">西班牙语</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div><div class="label">下载封面</div></div>
+        <div class="control"><input type="checkbox" id="oc-cover" /></div>
+      </div>
+      <div class="setting-row">
+        <div><div class="label">播放列表加数字索引</div></div>
+        <div class="control"><input type="checkbox" id="oc-playlist-index" /></div>
+      </div>
+      <div class="parse-actions" style="margin-top:12px;">
+        <button class="btn-default" id="oc-cancel">取消</button>
+        <button class="btn-primary" id="oc-save">保存并开启</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 批量重命名弹窗 ===== -->
+  <div id="rename-modal">
+    <div class="parse-dialog" style="width:640px;">
+      <h3>批量修改文件名</h3>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">注意：当前操作不可逆，请先预览确认</div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;">
+        <input type="text" id="rn-dir" readonly placeholder="未选择目录" style="flex:1;font-size:12px;" />
+        <button class="btn-default btn-small" id="rn-choose">选择目录</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap;">
+        <label style="font-size:12px;">操作</label>
+        <select id="rn-type" style="width:150px;">
+          <option value="add_head">添加(头部)</option>
+          <option value="add_tail">添加(尾部)</option>
+          <option value="remove_head">移除(头部)</option>
+          <option value="remove_tail">移除(尾部)</option>
+          <option value="replace">替换</option>
+          <option value="index_add">加数字索引</option>
+          <option value="index_remove">移除数字索引</option>
+        </select>
+        <input type="text" id="rn-value" placeholder="内容（替换为源字符串）" style="flex:1;min-width:120px;" />
+        <input type="text" id="rn-replace" placeholder="替换为（可选）" style="width:110px;" />
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <button class="btn-default btn-small" id="rn-preview">预览</button>
+        <button class="btn-primary btn-small" id="rn-apply" disabled>应用重命名</button>
+        <span id="rn-count" style="font-size:12px;color:var(--text-muted);align-self:center;"></span>
+      </div>
+      <div id="rn-list" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:4px;padding:6px;font-size:12px;">
+        <div style="color:var(--text-muted);padding:12px;text-align:center;">选择目录并点击预览</div>
+      </div>
+      <div class="parse-actions" style="margin-top:12px;">
+        <button class="btn-default" id="rn-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 系统清理弹窗 ===== -->
+  <div id="clean-modal">
+    <div class="parse-dialog" style="width:480px;">
+      <h3>清理垃圾</h3>
+      <div id="clean-cats" style="margin-bottom:12px;"></div>
+      <div id="clean-result" style="font-size:12px;color:var(--text-muted);margin-bottom:12px;"></div>
+      <div class="parse-actions">
+        <button class="btn-default" id="clean-scan">重新扫描</button>
+        <button class="btn-default" id="clean-close">关闭</button>
+        <button class="btn-danger" id="clean-run" disabled>清理所选</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 诊断弹窗 ===== -->
+  <div id="diag-modal">
+    <div class="parse-dialog" style="width:520px;">
+      <h3>问题诊断</h3>
+      <div id="diag-list" style="margin-bottom:12px;font-size:13px;"></div>
+      <div class="parse-actions">
+        <button class="btn-default" id="diag-export">导出日志到桌面</button>
+        <button class="btn-default" id="diag-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 运行日志弹窗 ===== -->
+  <div id="log-modal">
+    <div class="parse-dialog" style="width:640px;">
+      <h3>运行日志</h3>
+      <div id="log-list" style="max-height:380px;overflow-y:auto;background:var(--bg-tertiary);border-radius:4px;padding:8px;font-family:Consolas,monospace;font-size:11px;line-height:1.7;"></div>
+      <div class="parse-actions" style="margin-top:12px;">
+        <button class="btn-default" id="log-refresh">刷新</button>
+        <button class="btn-default" id="log-clear">清空</button>
+        <button class="btn-default" id="log-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 设置弹窗 ===== -->
+  <div id="settings-modal">
+    <div class="settings-dialog">
+      <h3>设置</h3>
+      <div class="setting-row">
+        <div>
+          <div class="label">显示语言</div>
+        </div>
+        <div class="control">
+          <select id="set-language">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">界面皮肤</div>
+        </div>
+        <div class="control">
+          <select id="set-theme">
+            <option value="white">纯白</option>
+            <option value="dark">酷黑</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">下载目录</div>
+          <div class="desc">文件保存位置</div>
+        </div>
+        <div class="control">
+          <input type="text" id="set-dl-dir" readonly style="width:200px;" />
+          <button class="btn-default btn-small" id="set-choose-dl">选择</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">同时下载数量</div>
+          <div class="desc">值越大CPU占用越高</div>
+        </div>
+        <div class="control">
+          <select id="set-concurrent">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3">3</option>
+            <option value="5">5</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">速度限制</div>
+        </div>
+        <div class="control">
+          <select id="set-speed">
+            <option value="unlimited">无限制</option>
+            <option value="1M">1 Mbps</option>
+            <option value="2M">2 Mbps</option>
+            <option value="4M">4 Mbps</option>
+            <option value="8M">8 Mbps</option>
+            <option value="50M">50 Mbps</option>
+            <option value="100M">100 Mbps</option>
+          </select>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">优先 MP4 格式</div>
+          <div class="desc">解析时优先选择MP4</div>
+        </div>
+        <div class="control">
+          <input type="checkbox" id="set-mp4" />
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">使用浏览器 Cookie</div>
+          <div class="desc">读取浏览器Cookie用于下载</div>
+        </div>
+        <div class="control">
+          <input type="checkbox" id="set-cookies" />
+          <select id="set-cookie-browser">
+            <option value="chrome">Chrome</option>
+            <option value="edge">Edge</option>
+            <option value="firefox">Firefox</option>
+          </select>
+          <button class="btn-default btn-small" id="set-extract-cookies">提取</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">隐私模式</div>
+          <div class="desc">不读取浏览器Cookie</div>
+        </div>
+        <div class="control">
+          <input type="checkbox" id="set-privacy" />
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">代理设置</div>
+          <div class="desc">VPN为PAC模式时需启用</div>
+        </div>
+        <div class="control">
+          <input type="checkbox" id="set-proxy-enabled" />
+          <span style="font-size:12px;color:var(--text-muted);">启用代理</span>
+        </div>
+      </div>
+      <div class="setting-row" id="proxy-detail-row" style="display:none;">
+        <div>
+          <div class="label">代理详情</div>
+        </div>
+        <div class="control" style="flex-direction:column;gap:6px;align-items:flex-end;">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <select id="set-proxy-type" style="width:80px;">
+              <option value="http">HTTP</option>
+              <option value="https">HTTPS</option>
+              <option value="socks5">SOCKS5</option>
+            </select>
+            <input type="text" id="set-proxy-server" placeholder="127.0.0.1" style="width:120px;" />
+            <input type="text" id="set-proxy-port" placeholder="端口" style="width:60px;" />
+          </div>
+          <button class="btn-default btn-small" id="set-proxy-autodetect">自动检测系统代理</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div>
+          <div class="label">播放提示音</div>
+        </div>
+        <div class="control">
+          <input type="checkbox" id="set-sound" />
+        </div>
+      </div>
+
+      <!-- 授权信息 -->
+      <div style="margin-top:14px;padding:12px;background:var(--bg-tertiary);border-radius:6px;">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px;">授权信息</div>
+        <div style="font-size:12px;margin-bottom:4px;">
+          当前版本：<span id="lic-level" style="font-weight:600;"></span>
+          <span id="lic-admin-badge" style="display:none;margin-left:6px;padding:1px 6px;border-radius:8px;background:var(--danger);color:#fff;font-size:10px;">管理员</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:4px;" id="lic-daily"></div>
+        <div style="font-size:11px;color:var(--text-muted);margin-bottom:8px;word-break:break-all;">
+          机器码：<span id="lic-machine" style="font-family:Consolas,monospace;"></span>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <input type="text" id="lic-input" placeholder="输入激活码" style="flex:1;font-size:12px;font-family:Consolas,monospace;" />
+          <button class="btn-primary btn-small" id="lic-activate">激活</button>
+        </div>
+
+        <!-- 在线验证服务器（可选，留空则纯本地验证） -->
+        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);">
+          <div style="font-size:12px;font-weight:600;margin-bottom:6px;">在线验证服务器（可选）</div>
+          <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
+            <input type="checkbox" id="lic-server-enabled" />
+            <span style="font-size:11px;color:var(--text-muted);">启用在线验证（防破解，需自建服务器）</span>
+          </div>
+          <input type="text" id="lic-server-url" placeholder="验证接口地址，如 https://xxx.com/api/verify" style="width:100%;font-size:11px;font-family:Consolas,monospace;margin-bottom:6px;" />
+          <input type="text" id="lic-server-key" placeholder="API 密钥（可选）" style="width:100%;font-size:11px;font-family:Consolas,monospace;" />
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+        <button class="btn-primary" id="settings-save">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 提示 ===== -->
+  <div id="toast"></div>
+
+  <!-- ===== 应用脚本 ===== -->
+  <script src="js/app.js"></script>
+  <script src="js/browser.js"></script>
+  <script src="js/converter.js"></script>
+  <script src="js/tools.js"></script>
+  <script src="js/toolkit.js"></script>
+</body>
+</html>

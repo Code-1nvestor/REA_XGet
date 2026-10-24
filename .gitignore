@@ -1,0 +1,56 @@
+# Installed dependencies and build output (keep local files, do not commit).
+/node_modules/
+/dist/
+/release/
+/build/
+/coverage/
+
+# Local test output and caches.
+/.tmp_test/
+/.tmp*/
+/.cache/
+__pycache__/
+*.py[cod]
+*.log
+*.tmp
+
+# Downloaded toolchain binaries. Their inventory is tracked separately.
+/resources/*.exe
+/resources/ffmpeg/*.exe
+/resources/*.zip
+/resources/*.7z
+/resources/ffmpeg/*.zip
+/resources/ffmpeg/*.7z
+
+# Runtime licensing databases and personal application data.
+/tools/server/licenses.json
+/tools/server/licenses.json.*
+license.dat
+daily.dat
+config.local.json
+cookies.txt
+cookies.json
+Cookies
+Cookies-journal
+
+# Credentials and local environment overrides. Examples may be tracked.
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Keep existing WorkBuddy project notes, but not future session/cache data.
+/.workbuddy/*
+!/.workbuddy/memory/
+/.codex/
+
+# Editor and OS state.
+/.vscode/
+/.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

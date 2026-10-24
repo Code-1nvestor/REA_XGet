@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>新标签页</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: #fafafa;
+      color: #333;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 60px 24px;
+    }
+    .brand {
+      font-size: 13px;
+      color: #999;
+      letter-spacing: 2px;
+      margin-bottom: 40px;
+      text-transform: uppercase;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+      gap: 18px;
+      width: 100%;
+      max-width: 680px;
+    }
+    a.site {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      padding: 14px 8px;
+      border-radius: 10px;
+      text-decoration: none;
+      color: #555;
+      font-size: 12px;
+      transition: background 0.15s, transform 0.15s;
+    }
+    a.site:hover { background: #fff; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.07); }
+    .logo {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 19px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .hint {
+      margin-top: 48px;
+      font-size: 12px;
+      color: #aaa;
+      text-align: center;
+      line-height: 1.9;
+      max-width: 460px;
+    }
+    .hint b { color: #888; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="brand">XGet Clone · 新标签页</div>
+  <div class="grid">
+    <a class="site" href="https://www.youtube.com"><div class="logo" style="background:#ff0000;">▶</div>YouTube</a>
+    <a class="site" href="https://www.bilibili.com"><div class="logo" style="background:#00a1d6;">B</div>哔哩哔哩</a>
+    <a class="site" href="https://www.douyin.com"><div class="logo" style="background:#000;">♪</div>抖音</a>
+    <a class="site" href="https://weibo.com"><div class="logo" style="background:#e6162d;">微</div>微博</a>
+    <a class="site" href="https://www.iqiyi.com"><div class="logo" style="background:#00be06;">i</div>爱奇艺</a>
+    <a class="site" href="https://v.qq.com"><div class="logo" style="background:#ff8300;">腾</div>腾讯视频</a>
+    <a class="site" href="https://www.youku.com"><div class="logo" style="background:#1eb8ea;">优</div>优酷</a>
+    <a class="site" href="https://www.xiaohongshu.com"><div class="logo" style="background:#ff2442;">红</div>小红书</a>
+    <a class="site" href="https://twitter.com"><div class="logo" style="background:#1d9bf0;">𝕏</div>X / Twitter</a>
+    <a class="site" href="https://www.instagram.com"><div class="logo" style="background:#e1306c;">◎</div>Instagram</a>
+    <a class="site" href="https://www.facebook.com"><div class="logo" style="background:#1877f2;">f</div>Facebook</a>
+    <a class="site" href="https://www.twitch.tv"><div class="logo" style="background:#9146ff;">T</div>Twitch</a>
+  </div>
+  <div class="hint">
+    在网页中播放视频，右侧「媒体」面板会自动列出可下载的<br/>
+    <b>视频/音频/流媒体地址</b>，点击即可加入下载队列。<br/>
+    需要登录的网站，请先在「设置」中提取浏览器 Cookie。
+  </div>
+</body>
+</html>

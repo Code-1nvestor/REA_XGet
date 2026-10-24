@@ -1,0 +1,23 @@
+{
+  "recordedOn": "2026-10-24",
+  "timezone": "Asia/Shanghai",
+  "scope": "Local tool files are ignored by Git. These hashes identify the current bytes; they do not verify provenance or runtime versions.",
+  "runtimeVersionCheckPerformed": false,
+  "files": [
+    {
+      "path": "resources/yt-dlp.exe",
+      "bytes": 17880111,
+      "sha256": "33121D192D706E62F684A06F80918E3F3A8BA52AC3A65213B6951C39C7D9F555"
+    },
+    {
+      "path": "resources/ffmpeg/ffmpeg.exe",
+      "bytes": 105423872,
+      "sha256": "3256173F3F8BFFD7DF12227C68ADF68025EDB1832273A9530688A7BB1ED8EDEC"
+    },
+    {
+      "path": "resources/ffmpeg/ffprobe.exe",
+      "bytes": 105221120,
+      "sha256": "F0D36ECBBDD3BCFAC3EFA078C96C7271C2E68B3810595552AC3B7F17E9A65C52"
+    }
+  ]
+}
