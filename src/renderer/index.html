@@ -598,6 +598,12 @@
     ::-webkit-scrollbar-track { background: transparent; }
     ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
     ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+    .parse-error { margin: 12px 20px; padding: 14px 16px; border: 1px solid #e78989; border-radius: 6px; background: var(--bg-secondary); line-height: 1.6; flex-shrink: 0; }
+    .parse-error[hidden] { display: none; }
+    .parse-error strong { color: #d74747; }
+    .parse-error p { margin: 4px 0; }
+    .parse-error small { display: block; color: var(--text-secondary); margin: 6px 0; }
+    button:disabled { opacity: .6; cursor: wait; }
   </style>
 </head>
 <body>
@@ -631,6 +637,14 @@
           <span id="stat-downloading">下载中: 0</span>
           <span id="stat-completed">已完成: 0</span>
         </div>
+      </div>
+      <div id="parse-error" class="parse-error" role="alert" hidden>
+        <strong id="parse-error-title">解析失败</strong>
+        <p id="parse-error-message"></p>
+        <p id="parse-error-action"></p>
+        <small id="parse-error-code"></small>
+        <button class="btn-primary btn-small" id="parse-error-settings">打开设置</button>
+        <button class="btn-default btn-small" id="parse-error-dismiss">关闭提示</button>
       </div>
       <div class="dl-list-wrap" id="dl-list">
         <div class="dl-empty" id="dl-empty">
@@ -961,7 +975,7 @@
       <div class="setting-row">
         <div>
           <div class="label">使用浏览器 Cookie</div>
-          <div class="desc">读取浏览器Cookie用于下载</div>
+          <div class="desc">读取所选浏览器的登录状态用于解析和下载；请先完全退出浏览器。隐私模式开启时不读取。</div>
         </div>
         <div class="control">
           <input type="checkbox" id="set-cookies" />
@@ -970,7 +984,7 @@
             <option value="edge">Edge</option>
             <option value="firefox">Firefox</option>
           </select>
-          <button class="btn-default btn-small" id="set-extract-cookies">提取</button>
+          <button class="btn-default btn-small" id="set-extract-cookies">检测浏览器</button>
         </div>
       </div>
       <div class="setting-row">

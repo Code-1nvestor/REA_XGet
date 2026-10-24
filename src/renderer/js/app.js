@@ -9,6 +9,7 @@
   const state = {
     config: null,
     downloads: [],      // { id, url, title, thumb, duration, status, progress, format, taskId }
+    isParsing: false,
     parseResult: null,  // 当前解析结果
     selectedFormat: null,
     // 一键下载模式
@@ -33,6 +34,16 @@
     toast.className = 'show' + (type ? ' ' + type : '');
     setTimeout(() => { toast.className = ''; }, 2500);
   }
+
+  function showOperationError(result, title = '解析失败') {
+    $('#parse-error-title').textContent = title;
+    $('#parse-error-message').textContent = result.error || '请求未完成';
+    $('#parse-error-action').textContent = result.action || '请重试；若持续失败，请提供软件版本和错误信息。';
+    $('#parse-error-code').textContent = result.code ? '错误编号：' + result.code : '';
+    $('#parse-error').hidden = false;
+  }
+  $('#parse-error-settings').addEventListener('click', () => openSettings());
+  $('#parse-error-dismiss').addEventListener('click', () => { $('#parse-error').hidden = true; });
 
   function formatDuration(seconds) {
     if (!seconds || isNaN(seconds)) return '--';
@@ -231,12 +242,12 @@
     }
   });
 
-  // ===== Cookie 提取 =====
+  // ===== 浏览器配置检测（不读取登录状态） =====
   $('#set-extract-cookies').addEventListener('click', async () => {
     const browser = $('#set-cookie-browser').value;
     const result = await window.api.cookies.extract({ browser });
     if (result.success) {
-      showToast(`已检测到 ${browser}，下载时将自动读取其 Cookie`, 'success');
+      showToast(`已检测到 ${browser} 配置；尚未验证 Cookie 能否读取`, 'success');
     } else {
       showToast(result.error || 'Cookie 检测失败', 'error');
     }
@@ -268,6 +279,7 @@
 
   // ===== 解析 URL =====
   async function analyzeUrl(url) {
+    if (state.isParsing) return;
     if (!/^https?:\/\/.+/i.test(url)) {
       showToast('请输入有效的视频链接', 'error');
       return;
@@ -279,15 +291,30 @@
       return;
     }
 
-    showToast('正在解析...');
-    const result = await window.api.ytdlp.parse(url);
+    state.isParsing = true;
+    state.parseResult = null;
+    $('#parse-modal').classList.remove('show');
+    $('#parse-error').hidden = true;
+    $('#btn-analyze').disabled = true;
+    $('#btn-analyze').textContent = '解析中…';
+    try {
+      const result = await window.api.ytdlp.parse(url);
+      if (!result.success) {
+        showOperationError(result);
+        return;
+      }
 
-    if (!result.success) {
-      showToast('解析失败: ' + (result.error || '未知错误'), 'error');
-      return;
+      renderParsedVideo(url, result.infos[0]);
+    } catch {
+      showOperationError({ code: 'APP_REQUEST_FAILED', error: '解析请求未完成', action: '请重试；若持续出现，请重新启动软件。' });
+    } finally {
+      state.isParsing = false;
+      $('#btn-analyze').disabled = false;
+      $('#btn-analyze').textContent = '解析';
     }
+  }
 
-    const info = result.infos[0];
+  function renderParsedVideo(url, info) {
     state.parseResult = { url, info };
 
     // 构建解析结果弹窗
@@ -472,7 +499,7 @@
     } else {
       dlItem.status = 'failed';
       renderDownloadList();
-      showToast(result.error || '下载启动失败', 'error');
+      showOperationError(result, '下载启动失败');
       // 授权被拦截时，引导去设置页
       if (result.licenseBlocked) {
         setTimeout(() => { if (window.openSettings) window.openSettings(); }, 600);
@@ -611,7 +638,7 @@
       if (data.status === 'completed' && state.config?.playSound) {
         showToast('下载完成: ' + item.title, 'success');
       } else if (data.status === 'failed') {
-        showToast('下载失败: ' + item.title, 'error');
+        showOperationError(data, '下载失败');
       }
     }
   });
@@ -732,8 +759,8 @@
   // ===== 工具检测（启动时） =====
   async function checkTools() {
     const tools = await window.api.tools.check();
-    if (!tools.ytDlp) {
-      showToast('警告: yt-dlp 未找到，请将 yt-dlp 放到 resources/ 目录', 'error');
+    if (!tools.ytDlp || !tools.node) {
+      showOperationError({ code: !tools.ytDlp ? 'TOOL_MISSING' : 'RUNTIME_MISSING', error: '缺少视频解析组件', action: '请重新安装完整安装包；源码运行请先执行运行组件准备步骤。' });
     }
   }
 

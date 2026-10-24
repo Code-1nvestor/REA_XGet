@@ -5,10 +5,11 @@
 const { app, BrowserWindow, ipcMain, clipboard, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn, execFile } = require('child_process');
+const { spawn } = require('child_process');
 
 // ---------- Cookie 模块 ----------
 const cookieModule = require('./src/main/cookies');
+const ytdlp = require('./src/main/ytdlp');
 // ---------- 转换器 / 浏览器嗅探模块 ----------
 const converterModule = require('./src/main/converter');
 const browserModule = require('./src/main/browser');
@@ -28,6 +29,7 @@ const RESOURCES_DIR = isDev
 
 // 工具可执行文件路径
 const TOOLS = {
+  node: path.join(RESOURCES_DIR, process.platform === 'win32' ? 'node.exe' : 'node'),
   ytDlp: path.join(RESOURCES_DIR, process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp'),
   ffmpeg: path.join(RESOURCES_DIR, 'ffmpeg', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'),
   ffprobe: path.join(RESOURCES_DIR, 'ffmpeg', process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'),
@@ -182,70 +184,11 @@ ipcMain.handle('shell:showItemInFolder', (event, p) => {
 });
 
 // ---------- IPC: yt-dlp 解析 ----------
-// 构建解析参数（withCookies 控制是否附加浏览器 Cookie）
-function buildParseArgs(url, withCookies) {
-  const args = ['--dump-json', '--no-warnings', '--no-playlist'];
-  // 代理
-  if (config.proxy.enabled) {
-    const proxyUrl = config.proxy.port
-      ? `${config.proxy.type}://${config.proxy.server}:${config.proxy.port}`
-      : `${config.proxy.type}://${config.proxy.server}`;
-    args.push('--proxy', proxyUrl);
-  }
-  // Cookie
-  if (withCookies && config.useCookies && !config.privacyMode && config.cookieBrowser) {
-    args.push('--cookies-from-browser', config.cookieBrowser);
-  }
-  // 优先 MP4
-  if (config.preferMp4) {
-    args.push('--format-sort', 'ext:mp4:m4a');
-  }
-  args.push(url);
-  return args;
-}
-
-function execYtdlp(args) {
-  return new Promise((resolve) => {
-    execFile(TOOLS.ytDlp, args, {
-      maxBuffer: 10 * 1024 * 1024,
-      timeout: 60000,
-    }, (err, stdout, stderr) => {
-      resolve({ err, stdout, stderr });
-    });
-  });
-}
-
-// 解析 URL，返回视频信息（标题、缩略图、时长、可用格式）
-// 健壮性：Cookie 读取失败（如 Chrome 正在运行锁库）时自动去 Cookie 重试
+// Cookie failures remain visible; never silently retry as an anonymous user.
 ipcMain.handle('ytdlp:parse', async (event, url) => {
-  const wantCookies = config.useCookies && !config.privacyMode && config.cookieBrowser;
-
-  let { err, stdout, stderr } = await execYtdlp(buildParseArgs(url, wantCookies));
-
-  // Cookie 相关失败 → 自动降级重试（不带 Cookie）
-  if (err && wantCookies && /cookie/i.test((stderr || '') + (err.message || ''))) {
-    toolsModule.log('warn', 'Cookie 读取失败，自动无 Cookie 重试解析');
-    ({ err, stdout, stderr } = await execYtdlp(buildParseArgs(url, false)));
-    if (!err) {
-      // 重试成功，在结果里注明
-      try {
-        const lines = stdout.trim().split('\n').filter(Boolean);
-        const infos = lines.map((line) => JSON.parse(line));
-        return { success: true, infos, cookieFallback: true };
-      } catch (e) { /* fallthrough */ }
-    }
-  }
-
-  if (err) {
-    return { success: false, error: stderr || err.message };
-  }
-  try {
-    const lines = stdout.trim().split('\n').filter(Boolean);
-    const infos = lines.map((line) => JSON.parse(line));
-    return { success: true, infos };
-  } catch (parseErr) {
-    return { success: false, error: '解析结果格式错误: ' + parseErr.message };
-  }
+  const result = await ytdlp.parse(url, { ...config, proxy: { ...config.proxy } }, TOOLS);
+  if (!result.success) toolsModule.log('warn', '解析失败: ' + result.code);
+  return result;
 });
 
 // ---------- IPC: 下载管理 ----------
@@ -274,6 +217,9 @@ ipcMain.handle('download:start', async (event, opts) => {
     embedThumbnail = false,   // 嵌入封面
     playlistIndex = false,    // 播放列表文件名加数字索引
   } = opts;
+  const jobConfig = { ...config, proxy: { ...config.proxy } };
+  const invalid = ytdlp.validate(url, jobConfig, TOOLS);
+  if (invalid) return invalid;
 
   // 在线校验当前授权（若配置了在线验证服务器，可远程吊销/更新档位）
   if (config.licenseServer && config.licenseServer.enabled && config.licenseServer.url) {
@@ -289,6 +235,9 @@ ipcMain.handle('download:start', async (event, opts) => {
 
   return new Promise((resolve) => {
     const taskId = `task_${++taskCounter}`;
+    let context;
+    try { context = ytdlp.createContext(); }
+    catch (error) { resolve(ytdlp.classifyError(error)); return; }
 
     // 免费版：计入每日下载次数
     if (licenseModule.getLevel() === licenseModule.LEVELS.FREE) {
@@ -303,10 +252,9 @@ ipcMain.handle('download:start', async (event, opts) => {
       outputTemplate = path.join(dir, `%(playlist_index)s.${base}`);
     }
 
-    // 构建下载参数（withCookies 控制是否附加浏览器 Cookie，供失败重试复用）
-    const wantCookies = config.useCookies && !config.privacyMode && config.cookieBrowser;
-    function buildDownloadArgs(withCookies) {
-      const args = ['--newline', '--progress', '--no-part', '-o', outputTemplate];
+    // Parsing and downloading share runtime, proxy and Cookie policy.
+    function buildDownloadArgs() {
+      const args = [...ytdlp.commonArgs(jobConfig, TOOLS), '--newline', '--progress', '--no-part', '-o', outputTemplate];
 
       // 音频模式：抽取音频并转 MP3
       if (audioOnly) {
@@ -341,24 +289,26 @@ ipcMain.handle('download:start', async (event, opts) => {
       if (config.speedLimit !== 'unlimited') {
         args.push('--limit-rate', config.speedLimit);
       }
-      // 代理
-      if (config.proxy.enabled) {
-        const proxyUrl = config.proxy.port
-          ? `${config.proxy.type}://${config.proxy.server}:${config.proxy.port}`
-          : `${config.proxy.type}://${config.proxy.server}`;
-        args.push('--proxy', proxyUrl);
-      }
-      // Cookie —— 用 yt-dlp 内置浏览器读取
-      if (withCookies) {
-        args.push('--cookies-from-browser', config.cookieBrowser);
-      }
-      args.push(url);
+      args.push('--', url);
       return args;
     }
 
-    const proc = spawn(TOOLS.ytDlp, buildDownloadArgs(wantCookies), { cwd: config.downloadDir });
-    downloadTasks.set(taskId, { proc, status: 'downloading', progress: 0, url, format, stderrBuf: '', usedCookies: wantCookies });
-    toolsModule.log('info', `开始下载: ${url}`);
+    let proc;
+    try {
+      proc = spawn(TOOLS.ytDlp, buildDownloadArgs(), { cwd: config.downloadDir, env: context.env, windowsHide: true });
+    } catch (error) {
+      try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
+      resolve(ytdlp.classifyError(error));
+      return;
+    }
+    downloadTasks.set(taskId, { proc, status: 'downloading', progress: 0, url, format, stderrBuf: '' });
+    proc.once('spawn', () => resolve({ success: true, taskId }));
+    proc.once('error', error => {
+      const task = downloadTasks.get(taskId);
+      if (task) task.startError = error;
+      resolve(ytdlp.classifyError(error, '', jobConfig));
+    });
+    toolsModule.log('info', '开始下载: ' + taskId);
 
     // 进度解析（yt-dlp 输出 [download] xx.x% ...）
     proc.stdout.on('data', (data) => {
@@ -366,15 +316,19 @@ ipcMain.handle('download:start', async (event, opts) => {
       const match = text.match(/\[download\]\s+([\d.]+)%/);
       if (match && mainWindow) {
         const percent = parseFloat(match[1]);
-        downloadTasks.get(taskId).progress = percent;
+        const task = downloadTasks.get(taskId);
+        if (!task) return;
+        task.progress = percent;
         mainWindow.webContents.send('download:progress', { taskId, percent });
       }
       // 状态切换检测
       if (text.includes('[download]') && downloadTasks.get(taskId)?.status === 'downloading') {
         // 正常下载中
       } else if (text.includes('Merging') || text.includes('[Merger]')) {
-        downloadTasks.get(taskId).status = 'merging';
-        mainWindow.webContents.send('download:status', { taskId, status: 'merging' });
+        const task = downloadTasks.get(taskId);
+        if (!task) return;
+        task.status = 'merging';
+        mainWindow?.webContents.send('download:status', { taskId, status: 'merging' });
       }
     });
 
@@ -382,65 +336,24 @@ ipcMain.handle('download:start', async (event, opts) => {
       const text = data.toString();
       const task = downloadTasks.get(taskId);
       if (task) task.stderrBuf = (task.stderrBuf + text).slice(-4000);
-      console.error(`[yt-dlp ${taskId}]`, text);
+      // Raw stderr stays in memory: it may contain account or proxy details.
     });
 
     proc.on('close', (code) => {
+      try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
       const task = downloadTasks.get(taskId);
       if (!task) return;
-
-      // Cookie 读取失败 → 自动无 Cookie 重试一次
-      if (code !== 0 && task.usedCookies && /cookie/i.test(task.stderrBuf)) {
-        toolsModule.log('warn', '下载因 Cookie 失败，自动无 Cookie 重试');
-        task.usedCookies = false;
-        task.status = 'downloading';
-        task.stderrBuf = '';
-        const retryProc = spawn(TOOLS.ytDlp, buildDownloadArgs(false), { cwd: config.downloadDir });
-        task.proc = retryProc;
-        retryProc.stdout.on('data', (data) => {
-          const text = data.toString();
-          const match = text.match(/\[download\]\s+([\d.]+)%/);
-          if (match && mainWindow) {
-            const percent = parseFloat(match[1]);
-            task.progress = percent;
-            mainWindow.webContents.send('download:progress', { taskId, percent });
-          }
-        });
-        retryProc.stderr.on('data', (data) => {
-          task.stderrBuf = (task.stderrBuf + data.toString()).slice(-4000);
-        });
-        retryProc.on('close', (retryCode) => {
-          task.status = retryCode === 0 ? 'completed' : 'failed';
-          if (retryCode === 0) task.progress = 100;
-          if (mainWindow) {
-            mainWindow.webContents.send('download:status', { taskId, status: task.status });
-            mainWindow.webContents.send('download:progress', { taskId, percent: task.progress });
-          }
-          toolsModule.log(retryCode === 0 ? 'info' : 'error', `下载${retryCode === 0 ? '完成' : '失败'}: ${task.url}`);
-          broadcastFloatballCount();
-        });
-        return;
-      }
-
+      const error = code === 0 ? null : ytdlp.classifyError(task.startError, task.stderrBuf, jobConfig);
+      task.stderrBuf = '';
       task.status = code === 0 ? 'completed' : 'failed';
       if (mainWindow) {
-        mainWindow.webContents.send('download:status', {
-          taskId,
-          status: task.status,
-          exitCode: code,
-        });
+        mainWindow.webContents.send('download:status', { taskId, status: task.status, exitCode: code, ...(error || {}) });
+        if (code === 0) mainWindow.webContents.send('download:progress', { taskId, percent: 100 });
       }
-      if (code === 0) {
-        task.progress = 100;
-        if (mainWindow) {
-          mainWindow.webContents.send('download:progress', { taskId, percent: 100 });
-        }
-      }
-      toolsModule.log(code === 0 ? 'info' : 'error', `下载${code === 0 ? '完成' : '失败'}: ${task.url}`);
+      if (code === 0) task.progress = 100;
+      toolsModule.log(code === 0 ? 'info' : 'error', taskId + ': ' + (error?.code || 'COMPLETED'));
       broadcastFloatballCount();
     });
-
-    resolve({ success: true, taskId });
   });
 });
 
@@ -478,7 +391,7 @@ ipcMain.handle('cookies:detectBrowsers', async () => {
   return cookieModule.detectBrowsers();
 });
 
-// 检测指定浏览器的 Cookie 是否可读（供设置页确认）
+// 仅检测浏览器配置文件存在，不验证 Cookie 能否读取或解密
 ipcMain.handle('cookies:extract', async (event, { browser } = {}) => {
   const browserName = browser || config.cookieBrowser || 'chrome';
   const installed = cookieModule.detectBrowsers();
@@ -488,7 +401,7 @@ ipcMain.handle('cookies:extract', async (event, { browser } = {}) => {
   return {
     success: true,
     count: 0,
-    note: 'Cookie 将在下载时通过浏览器自动读取（无需手动提取）',
+    note: '仅检测到浏览器配置文件；启用 Cookie 后，解析和下载时才会尝试读取登录状态。',
   };
 });
 

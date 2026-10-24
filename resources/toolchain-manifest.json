@@ -1,13 +1,14 @@
 {
   "recordedOn": "2026-10-24",
   "timezone": "Asia/Shanghai",
-  "scope": "Local tool files are ignored by Git. These hashes identify the current bytes; they do not verify provenance or runtime versions.",
+  "scope": "Original tool hashes retained from baseline; Node is verified against the official HTTPS release checksum. Binary files are ignored by Git.",
   "runtimeVersionCheckPerformed": false,
   "files": [
     {
       "path": "resources/yt-dlp.exe",
       "bytes": 17880111,
-      "sha256": "33121D192D706E62F684A06F80918E3F3A8BA52AC3A65213B6951C39C7D9F555"
+      "sha256": "33121D192D706E62F684A06F80918E3F3A8BA52AC3A65213B6951C39C7D9F555",
+      "version": "2026.10.21"
     },
     {
       "path": "resources/ffmpeg/ffmpeg.exe",
@@ -18,6 +19,19 @@
       "path": "resources/ffmpeg/ffprobe.exe",
       "bytes": 105221120,
       "sha256": "F0D36ECBBDD3BCFAC3EFA078C96C7271C2E68B3810595552AC3B7F17E9A65C52"
+    },
+    {
+      "path": "resources/node.exe",
+      "version": "24.22.1",
+      "bytes": 93915464,
+      "sha256": "D702DAA815EABBFF763C7D3808E235CF031CF2CA70211B56847BC72F51E240E5",
+      "source": "https://nodejs.org/dist/v24.22.1/win-x64/node.exe",
+      "checksumSource": "https://nodejs.org/dist/v24.22.1/SHASUMS256.txt",
+      "officialChecksumVerified": true,
+      "license": "resources/Node-LICENSE.txt"
     }
-  ]
+  ],
+  "updatedOn": "2026-10-25",
+  "nodeLicenseSource": "https://raw.githubusercontent.com/nodejs/node/v24.22.1/LICENSE",
+  "nodeLicenseSha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace"
 }

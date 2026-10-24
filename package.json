@@ -1,6 +1,6 @@
 {
   "name": "xget-clone",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Clean-room reimplementation of Aigosoft XGet (Video Converter Pro)",
   "main": "main.js",
   "scripts": {
@@ -8,8 +8,12 @@
     "dev": "unset ELECTRON_RUN_AS_NODE && ./node_modules/electron/dist/electron.exe . --dev --disable-gpu --no-sandbox",
     "test": "node tests/test_converter.js && node tests/test_subtitle.js && node tests/test_sniffer.js && node tests/test_tools.js && node tests/test_license.js && node tests/test_online_verify.js",
     "test:ui": "unset ELECTRON_RUN_AS_NODE && ./node_modules/electron/dist/electron.exe tests/smoke.js --disable-gpu --no-sandbox",
-    "build": "electron-builder",
-    "dist": "electron-builder --win nsis"
+    "build": "npm run verify:toolchain && electron-builder",
+    "dist": "npm run verify:toolchain && electron-builder --win nsis",
+    "test:parse": "node --test tests/test_ytdlp.js tests/test_ytdlp_ipc.js",
+    "test:parse-ui": "node tests/run_parse_ui.js",
+    "prepare:runtime": "node scripts/prepare-runtime.js",
+    "verify:toolchain": "node scripts/verify-toolchain.js"
   },
   "author": "REA_XGet Project",
   "license": "MIT",
@@ -21,7 +25,7 @@
     "appId": "com.xgetclone.app",
     "productName": "XGet Clone",
     "directories": {
-      "output": "dist"
+      "output": "dist/1.0.1"
     },
     "files": [
       "main.js",
@@ -32,14 +36,18 @@
       {
         "from": "resources",
         "to": "resources",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },
