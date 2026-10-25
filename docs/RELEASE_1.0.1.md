@@ -32,7 +32,10 @@
 - `node tests/run_parse_ui.js`：隔离 Electron 用户目录、阻断外网，验证持续错误显示、纯文本渲染、设置入口、重复请求、IPC 异常恢复和成功结果弹窗。
 - `node scripts/verify-toolchain.js`：四个工具二进制及 Node 许可证校验通过。
 - 实际解析用户提供的视频 `8qwNyRDl-UY`：Chrome 已完全退出，按用户授权临时读取登录状态；使用新官方 Node，成功获得时长 188 秒和 37 个格式。不打印或保存 Cookie，不下载视频。
-- 安装包、打包目录验证和最终指纹见本次发布完成后的 `docs/releases/1.0.1.json`。
+- 打包目录真实代码验证：在隔离 Electron 测试环境加载构建产物 `app.asar` 的主进程、preload 和界面，使用打包资源路径，通过实际 IPC 成功解析同一视频，弹出时长 3:08 和 14 个清晰度/音频菜单选项。37 个底层格式经过界面分组，不等于 37 个菜单选项。结果截图见 [解析结果](releases/1.0.1-parse.png)。
+- 安装包内 `app.asar`、Node、yt-dlp 与已验证的打包目录逐字节一致；四个打包工具哈希及 Node 许可证一致。7-Zip 完整性检查退出码 0，另有嵌入归档尾部数据提示。
+- 源码构建提交：`ead8ff3309f06e8af9a77a6991ef3fdc6cbb2003`。安装包大小 177,365,534 字节（约 169.1 MiB），SHA-256 为 `253CAB85DD6E974F0BDD3A548AFE3E6BD1F11234064E4CE0E82481D829C3F4D7`。完整记录见 [发布清单](releases/1.0.1.json)。
+- 安装包未签名（NotSigned），可能出现 Windows 未知发布者提示；本次不绕过系统安全提示。旧版安装包保留。
 
 未运行完整 `npm test`（旧测试会写授权数据库及测试媒体）；未执行真实视频下载、合并或转换；未运行安装程序验证安装/卸载。因此不能将本次解析成功理解为所有下载功能已验收。
 
@@ -54,3 +57,5 @@ Cookie 兼容性依赖 Chrome、Windows 账户、加密机制及网站策略；�
 4. `npm run dist`：成功标志为新安装包出现在 `dist/1.0.1/`。后续升版本须同时更新 package、锁文件、输出目录和工具清单。
 
 参考：[yt-dlp JavaScript 运行组件说明](https://github.com/yt-dlp/yt-dlp/wiki/EJS)、[Chrome 数据库占用问题](https://github.com/yt-dlp/yt-dlp/issues/7271)、[Node 官方校验文件](https://nodejs.org/dist/v24.22.1/SHASUMS256.txt)。
+
+本机交付时 `npm.cmd` 不在 PATH，因此实际先执行 `node scripts/verify-toolchain.js`，确认退出码 0 后再执行 `node node_modules/electron-builder/cli.js --win nsis`。构建首次因受限环境无法访问 GitHub 失败，使用正常网络环境后成功，源码没有因此改变。官方 Node 许可证保留原始字节，其中已有缩进空白不作格式化。

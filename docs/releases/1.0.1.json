@@ -1,0 +1,82 @@
+{
+  "version": "1.0.1",
+  "recordedOn": "2026-10-25",
+  "timezone": "Asia/Shanghai",
+  "sourceCommit": "ead8ff3309f06e8af9a77a6991ef3fdc6cbb2003",
+  "releaseTag": "v1.0.1",
+  "artifact": {
+    "path": "dist/1.0.1/XGetClone-Setup-1.0.1.exe",
+    "bytes": 177365534,
+    "sha256": "253CAB85DD6E974F0BDD3A548AFE3E6BD1F11234064E4CE0E82481D829C3F4D7",
+    "authenticode": "NotSigned",
+    "installed": false
+  },
+  "build": {
+    "electron": "32.3.3",
+    "electronBuilder": "25.1.8",
+    "architecture": "x64",
+    "target": "NSIS",
+    "command": "node scripts/verify-toolchain.js && node node_modules/electron-builder/cli.js --win nsis",
+    "note": "npm.cmd was unavailable in this execution environment. Direct CLI used after tool verification; normal network access was required for build dependencies."
+  },
+  "verification": {
+    "unitAndIPC": {
+      "passed": 16,
+      "failed": 0,
+      "command": "node --test tests/test_ytdlp.js tests/test_ytdlp_ipc.js"
+    },
+    "isolatedUI": {
+      "passed": true,
+      "command": "node tests/run_parse_ui.js",
+      "networkBlocked": true,
+      "personalConfigAccessed": false
+    },
+    "sourceLiveParse": {
+      "videoId": "8qwNyRDl-UY",
+      "success": true,
+      "durationSeconds": 188,
+      "formats": 37,
+      "cookieRead": "User-authorized temporary Chrome read; browser already closed; no export or video download"
+    },
+    "packagedCodeLiveParse": {
+      "success": true,
+      "method": "Loaded built app.asar main/preload/renderer in an isolated Electron 32.3.3 test harness with packaged resource paths. Actual main IPC called bundled yt-dlp and official Node.",
+      "resultTitle": "Jennifer Lopez & @davidguetta - On The Floor (Live @ Stade de France)",
+      "duration": "3:08",
+      "qualityMenuOptions": 14,
+      "personalAppConfigModified": false,
+      "installerExecuted": false,
+      "screenshot": "docs/releases/1.0.1-parse.png"
+    },
+    "packageContent": {
+      "sourceBytesMatch": [
+        "main.js",
+        "preload.js",
+        "src/main/ytdlp.js",
+        "src/renderer/index.html",
+        "src/renderer/js/app.js"
+      ],
+      "toolHashesMatch": true,
+      "nodeLicenseMatches": true,
+      "installerPayloadMatches": [
+        "resources/app.asar",
+        "resources/resources/node.exe",
+        "resources/resources/yt-dlp.exe"
+      ],
+      "archiveTest": "7za t: exit 0, Everything is Ok; warning: There are data after the end of archive (embedded payload in installer)"
+    },
+    "notTested": [
+      "Installer installation/uninstallation",
+      "Real video download and FFmpeg merging",
+      "Full legacy npm test suite",
+      "Other audited functions"
+    ]
+  },
+  "remainingIssues": "See docs/PROJECT_STATUS.md and docs/RELEASE_1.0.1.md. R05 addressed at argument level only; R06 yt-dlp only; remaining baseline issues not fixed.",
+  "git": {
+    "pushPerformed": false,
+    "remoteConfigured": false,
+    "binariesIgnored": true,
+    "previousInstallerRetained": "dist/XGetClone-Setup-1.0.0.exe"
+  }
+}
