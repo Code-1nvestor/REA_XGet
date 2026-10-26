@@ -2,6 +2,10 @@
 
 本目录存放 XGet Clone 依赖的开源工具链可执行文件。
 
+## 当前工具链（1.0.2）
+
+安装包另含 `node.exe`（Node 24.22.1）及 `Node-LICENSE.txt`，供 YouTube 脚本验证使用；需要 `ffmpeg/ffprobe.exe` 以检查媒体。版本和哈希见 `toolchain-manifest.json`。源码克隆后可用 `npm run prepare:runtime` 下载经固定哈希核验的 Node，再用 `npm run verify:toolchain` 检查全部工具；旧工具必须恢复经审查的文件。打包与画质验证见 `../docs/RELEASE_1.0.2.md`。下方保留早期目录准备说明。
+
 ## 需要放置的文件
 
 ```

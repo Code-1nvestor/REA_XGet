@@ -1,0 +1,131 @@
+{
+  "version": "1.0.2",
+  "recordedOn": "2026-10-26",
+  "timezone": "Asia/Shanghai",
+  "sourceCommit": "089b2be27dcb6ec4dc2245062d67d40302ed5826",
+  "releaseTag": "v1.0.2",
+  "fixes": [
+    "R10"
+  ],
+  "artifact": {
+    "path": "dist/1.0.2/XGetClone-Setup-1.0.2.exe",
+    "bytes": 177366556,
+    "sha256": "E67528F37EE2A376DDD2FB5214B13C2CE0B6C8E48B9AE4959EF56B79176E9663",
+    "authenticode": "NotSigned",
+    "installed": false
+  },
+  "build": {
+    "electron": "32.3.3",
+    "electronBuilder": "25.1.8",
+    "target": "NSIS Windows x64",
+    "command": "node scripts/verify-toolchain.js && node node_modules/electron-builder/cli.js --win nsis"
+  },
+  "verification": {
+    "moduleAndIPC": {
+      "passed": 28,
+      "failed": 0
+    },
+    "realOfflineEngine": {
+      "passed": 7,
+      "failed": 0,
+      "accountAccessed": false
+    },
+    "isolatedUI": {
+      "passed": true,
+      "coverage": [
+        "exact 4K selection",
+        "parse-download IPC",
+        "one-click preset",
+        "error recovery"
+      ],
+      "networkBlocked": true
+    },
+    "packagedLiveDownload": {
+      "success": true,
+      "selection": {
+        "visible": true,
+        "label": "4K（2160p）",
+        "selector": "bestvideo[height=2160]+bestaudio/best[height=2160][acodec!=none][vcodec!=none]",
+        "error": ""
+      },
+      "trace": {
+        "selector": "bestvideo[height=2160]+bestaudio/best[height=2160][acodec!=none][vcodec!=none]",
+        "requestedFormatIds": "401+140",
+        "merged": true,
+        "events": [
+          {
+            "status": "merging"
+          },
+          {
+            "status": "completed"
+          }
+        ]
+      },
+      "metadata": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "codec_name": "av1",
+            "codec_type": "video",
+            "width": 3840,
+            "height": 2160,
+            "avg_frame_rate": "25/1"
+          },
+          {
+            "codec_name": "aac",
+            "codec_type": "audio",
+            "sample_rate": "44100",
+            "channels": 2,
+            "avg_frame_rate": "0/0"
+          }
+        ],
+        "format": {
+          "duration": "187.686893",
+          "size": "178614115"
+        }
+      },
+      "file": "Jennifer Lopez & @davidguetta - On The Floor (Live @ Stade de France) [8qwNyRDl-UY] [2160p].mp4",
+      "sha256": "F398D174E06FAC642A772EE01A511CE772B4F9E59299E8D285997F0C29E21E1D",
+      "fullDecodePassed": true,
+      "ordinaryUserConfigChanged": false,
+      "cookiesExported": false,
+      "method": "Loaded built app.asar main/preload/renderer in an isolated Electron 32.3.3 test harness using packaged paths; invoked actual UI handlers and IPC, bundled yt-dlp and FFmpeg. Installer not executed.",
+      "videoId": "8qwNyRDl-UY",
+      "directory": ".tmp_test/quality-1.0.2-EksegI",
+      "downloadFile": ".tmp_test/quality-1.0.2-EksegI/downloads/Jennifer Lopez & @davidguetta - On The Floor (Live @ Stade de France) [8qwNyRDl-UY] [2160p].mp4",
+      "cookieRead": "User-authorized temporary Chrome read; user confirmed exit and process count verified zero. Test-only config disabled afterward; ordinary user config untouched."
+    },
+    "packageContent": {
+      "codeBytesMatch": [
+        "main.js",
+        "preload.js",
+        "src/main/ytdlp.js",
+        "src/shared/format-selection.js",
+        "src/renderer/index.html",
+        "src/renderer/js/app.js"
+      ],
+      "toolchainHashesMatch": true,
+      "installerPayloadMatches": [
+        "resources/app.asar",
+        "resources/resources/node.exe",
+        "resources/resources/yt-dlp.exe"
+      ],
+      "archiveTest": "7za t: exit 0, Everything is Ok; warning: There are data after the end of archive"
+    },
+    "notTested": [
+      "New installer installation/uninstallation",
+      "Playback of the new AV1 4K output in a desktop player",
+      "Full legacy npm test suite",
+      "Other audited functions"
+    ]
+  },
+  "remainingIssues": "R01/R02 overwrite risks, R03 HTML attribute injection, R04 pause/resume, R06 converter spawn handling, R07 Electron security and other baseline issues remain. R05 separate-stream merge passed for this video.",
+  "git": {
+    "pushed": false,
+    "remoteConfigured": false,
+    "oldReleaseTagsRetained": true,
+    "installerAndMediaIgnored": true
+  },
+  "userAction": "Install 1.0.2 to replace the previously installed 1.0.1, or run current source with start.bat. Old installer and installed acceptance copy retained."
+}
