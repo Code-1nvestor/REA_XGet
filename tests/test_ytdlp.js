@@ -37,6 +37,8 @@ for (const [text, code] of [
   ['No supported JavaScript runtime could be found', 'RUNTIME_FAILED'],
   ['Unable to download webpage: Connection refused', 'NETWORK'],
   ['Video unavailable', 'UNAVAILABLE'],
+  ['Requested format is not available', 'FORMAT_UNAVAILABLE'],
+  ['ffmpeg not found', 'FFMPEG_MISSING'],
 ]) {
   test(code + ' is actionable and never retries anonymously', async () => {
     const r = await run({ error: new Error('exit 1'), stderr: text + ' SECRET' });

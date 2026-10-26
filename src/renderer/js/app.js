@@ -358,6 +358,10 @@
       state.selectedFormat = qualitySelect.value;
     });
     formatDiv.appendChild(qualitySelect);
+    const qualityHint = document.createElement('p');
+    qualityHint.className = 'meta';
+    qualityHint.textContent = '按所选分辨率下载；需要时合并音视频，文件格式自动匹配。画质不可用时会提示失败。';
+    formatDiv.appendChild(qualityHint);
 
     // 字幕选项
     const subLabel = document.createElement('label');
@@ -391,47 +395,7 @@
   window.xgetAnalyzeUrl = analyzeUrl;
 
   function extractFormatOptions(info) {
-    // 从 yt-dlp 的 formats 数组提取可用清晰度
-    if (!info.formats || info.formats.length === 0) {
-      return [{ value: 'best', label: '最佳质量' }];
-    }
-
-    const seen = new Set();
-    const options = [];
-
-    // 按高度分组（去重）
-    const byHeight = {};
-    info.formats.forEach((f) => {
-      if (f.vbr || f.height) {
-        const h = f.height || 0;
-        if (!byHeight[h] || (f.vbr || 0) > (byHeight[h].vbr || 0)) {
-          byHeight[h] = f;
-        }
-      }
-    });
-
-    const heights = Object.keys(byHeight).map(Number).sort((a, b) => b - a);
-    heights.forEach((h) => {
-      const f = byHeight[h];
-      let label;
-      if (h >= 4320) label = `8K (${h}p)`;
-      else if (h >= 2160) label = `4K (${h}p)`;
-      else if (h >= 1440) label = `2K (${h}p)`;
-      else if (h >= 720) label = `高清 (${h}p)`;
-      else label = `${h}p`;
-      if (f.ext) label += ` [${f.ext}]`;
-      const val = h >= 720 ? `best[height<=${h}]` : `best[height<=${h}]`;
-      if (!seen.has(val)) {
-        seen.add(val);
-        options.push({ value: val, label });
-      }
-    });
-
-    // 音频选项
-    options.push({ value: 'bestaudio', label: '仅音频 (最佳)' });
-    options.push({ value: 'best', label: '最佳质量 (自动)' });
-
-    return options.length > 0 ? options : [{ value: 'best', label: '最佳质量' }];
+    return window.XGetFormats.optionsForInfo(info);
   }
 
   function escapeHtml(text) {
@@ -512,7 +476,7 @@
   function startOneClickDownload(url) {
     const oc = state.oneClick;
     startDownload(url, {
-      format: oc.format === 'mp3' ? null : oc.quality,
+      format: oc.format === 'mp3' ? null : window.XGetFormats.normalizeSelector(oc.quality),
       audioOnly: oc.format === 'mp3',
       subtitleMode: oc.subtitleMode,
       subtitleLang: oc.subtitleLang,

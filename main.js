@@ -10,6 +10,7 @@ const { spawn } = require('child_process');
 // ---------- Cookie 模块 ----------
 const cookieModule = require('./src/main/cookies');
 const ytdlp = require('./src/main/ytdlp');
+const formatSelection = require('./src/shared/format-selection');
 // ---------- 转换器 / 浏览器嗅探模块 ----------
 const converterModule = require('./src/main/converter');
 const browserModule = require('./src/main/browser');
@@ -220,6 +221,13 @@ ipcMain.handle('download:start', async (event, opts) => {
   const jobConfig = { ...config, proxy: { ...config.proxy } };
   const invalid = ytdlp.validate(url, jobConfig, TOOLS);
   if (invalid) return invalid;
+  let selectedFormat;
+  try { selectedFormat = subtitleMode === 'only-subtitle' ? 'best' : formatSelection.normalizeSelector(format, audioOnly); }
+  catch { return ytdlp.failure('FORMAT_UNAVAILABLE'); }
+  const needsMerge = subtitleMode !== 'only-subtitle' && !audioOnly && selectedFormat.includes('+');
+  if (subtitleMode !== 'only-subtitle' && (audioOnly || needsMerge) && !fs.existsSync(TOOLS.ffmpeg)) {
+    return ytdlp.failure('FFMPEG_MISSING');
+  }
 
   // 在线校验当前授权（若配置了在线验证服务器，可远程吊销/更新档位）
   if (config.licenseServer && config.licenseServer.enabled && config.licenseServer.url) {
@@ -245,7 +253,11 @@ ipcMain.handle('download:start', async (event, opts) => {
     }
 
     // 输出模板（播放列表时文件名加数字索引）
-    let outputTemplate = outputPath || path.join(config.downloadDir, '%(title)s.%(ext)s');
+    // Keep different resolutions separate so an old 1080p file cannot satisfy a new 4K request.
+    const filename = audioOnly || selectedFormat === 'bestaudio'
+      ? '%(title)s [%(id)s] [audio].%(ext)s'
+      : '%(title)s [%(id)s] [%(height)sp].%(ext)s';
+    let outputTemplate = outputPath || path.join(config.downloadDir, filename);
     if (playlistIndex) {
       const dir = path.dirname(outputTemplate);
       const base = path.basename(outputTemplate);
@@ -255,12 +267,12 @@ ipcMain.handle('download:start', async (event, opts) => {
     // Parsing and downloading share runtime, proxy and Cookie policy.
     function buildDownloadArgs() {
       const args = [...ytdlp.commonArgs(jobConfig, TOOLS), '--newline', '--progress', '--no-part', '-o', outputTemplate];
+      args.push('-f', selectedFormat);
+      if (needsMerge) args.push('--merge-output-format', jobConfig.preferMp4 ? 'mp4/mkv' : 'mkv');
 
       // 音频模式：抽取音频并转 MP3
       if (audioOnly) {
         args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
-      } else if (format) {
-        args.push('-f', format);
       }
 
       // 字幕
@@ -301,7 +313,7 @@ ipcMain.handle('download:start', async (event, opts) => {
       resolve(ytdlp.classifyError(error));
       return;
     }
-    downloadTasks.set(taskId, { proc, status: 'downloading', progress: 0, url, format, stderrBuf: '' });
+    downloadTasks.set(taskId, { proc, status: 'downloading', progress: 0, url, format: selectedFormat, stderrBuf: '' });
     proc.once('spawn', () => resolve({ success: true, taskId }));
     proc.once('error', error => {
       const task = downloadTasks.get(taskId);

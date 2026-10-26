@@ -9,6 +9,8 @@ const ERRORS = {
   INVALID_URL: ['链接无效', '请粘贴完整的 http 或 https 视频网址。'],
   TOOL_MISSING: ['缺少视频解析组件', '请重新安装完整安装包，检查安全软件是否隔离了 yt-dlp.exe。'],
   RUNTIME_MISSING: ['缺少 JavaScript 运行组件', '请重新安装完整安装包，检查安全软件是否隔离了 node.exe。'],
+  FFMPEG_MISSING: ['缺少音视频合并组件', '所选画质可能需要分别下载视频和音频。请重新安装完整安装包，检查 FFmpeg 是否被安全软件隔离。'],
+  FORMAT_UNAVAILABLE: ['所选画质或格式当前不可用', '软件没有自动降低清晰度。请重新解析并选择其他画质，或确认网站当前向该账户提供所选画质。'],
   COOKIE_BROWSER: ['浏览器设置无效', '请打开设置，重新选择用于读取 Cookie 的浏览器并保存。'],
   COOKIE_LOCKED: ['无法读取浏览器 Cookie，文件可能正被占用', '请手动完全退出所选浏览器（包括后台进程），然后重试。软件不会自动关闭浏览器。'],
   COOKIE_DECRYPT: ['无法解密浏览器 Cookie', '浏览器的加密保护或运行账户可能不兼容。请更新解析组件，或选择已登录的受支持浏览器；不要关闭浏览器安全保护。'],
@@ -54,6 +56,8 @@ function commonArgs(config, tools) {
     args.push('--proxy', `${proxy.type}://${proxy.server}${proxy.port ? ':' + proxy.port : ''}`);
   }
   if (wantsCookies(config)) args.push('--cookies-from-browser', config.cookieBrowser);
+  // Resolution must win over container preference, including automatic downloads.
+  if (config.preferMp4) args.push('--format-sort', 'res,ext:mp4:m4a');
   return args;
 }
 
@@ -63,6 +67,8 @@ function classifyError(error, stderr = '', config = {}) {
   if (/could not copy.*cookie|cookie.*(?:locked|being used)|database is locked|permission denied.*cookies/i.test(text)) return failure('COOKIE_LOCKED');
   if (/decrypt|DPAPI|app.bound|v20 cookie/i.test(text)) return failure('COOKIE_DECRYPT');
   if (/could not find.*cookie|(?:cookie|profile).*does not exist|no such file.*cookie/i.test(text)) return failure('COOKIE_MISSING');
+  if (/requested format.*not available|no video formats found|no suitable formats/i.test(text)) return failure('FORMAT_UNAVAILABLE');
+  if (/ffmpeg.*(?:not found|not installed)|(?:not found|not installed).*ffmpeg/i.test(text)) return failure('FFMPEG_MISSING');
   if (/sign in|not a bot|login.required|use --cookies|authentication required/i.test(text)) {
     const result = failure('AUTH_REQUIRED');
     if (wantsCookies(config)) result.action = '已尝试使用所选浏览器 Cookie，但网站仍要求验证。请在该浏览器确认登录和播放正常，完全退出后重试；也可能存在网络或账户访问限制。';
@@ -102,7 +108,7 @@ function publicInfo(info) {
     const url = new URL(info.thumbnail);
     if (['http:', 'https:'].includes(url.protocol)) result.thumbnail = url.href;
   } catch { /* Thumbnail is optional. */ }
-  result.formats = (Array.isArray(info.formats) ? info.formats : []).filter(f => f && typeof f === 'object').map(f => pick(f, ['format_id', 'height', 'width', 'ext', 'vbr', 'tbr', 'acodec', 'vcodec', 'format_note', 'filesize']));
+  result.formats = (Array.isArray(info.formats) ? info.formats : []).filter(f => f && typeof f === 'object' && !f.has_drm).map(f => pick(f, ['format_id', 'height', 'width', 'ext', 'vbr', 'tbr', 'acodec', 'vcodec', 'format_note', 'filesize']));
   return result;
 }
 
@@ -113,7 +119,6 @@ async function parse(url, config, tools, dependencies = {}) {
   try {
     context = (dependencies.createContext || createContext)();
     const args = [...commonArgs(config, tools), '--skip-download', '--dump-json', '--no-playlist', '--socket-timeout', '20'];
-    if (config.preferMp4) args.push('--format-sort', 'ext:mp4:m4a');
     args.push('--', url);
     const { error, stdout, stderr } = await new Promise(resolve => {
       (dependencies.execFile || execFile)(tools.ytDlp, args, {

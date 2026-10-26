@@ -6,8 +6,9 @@ const path = require('path');
 const vm = require('vm');
 const { EventEmitter } = require('events');
 const ytdlp = require('../src/main/ytdlp');
+const formats = require('../src/shared/format-selection');
 
-function harness(packaged = false) {
+function harness(packaged = false, { missingFfmpeg = false } = {}) {
   const handlers = {}, processes = [], events = [], logs = [];
   let cleaned = 0, captured;
   const context = vm.createContext({
@@ -18,7 +19,8 @@ function harness(packaged = false) {
         app: { isPackaged: packaged, disableHardwareAcceleration() {}, whenReady: () => ({ then() {} }), on() {} },
         ipcMain: { handle: (name, cb) => { handlers[name] = cb; } },
       };
-      if (name === 'fs') return { existsSync: () => true };
+      if (name === 'fs') return { existsSync: file => !(missingFfmpeg && /[\\/]ffmpeg\.exe$/.test(file)) };
+      if (name === './src/shared/format-selection') return formats;
       if (name === 'child_process') return { spawn: (exe, args, options) => {
         const child = new EventEmitter();
         child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
@@ -82,4 +84,70 @@ test('spawn error returns failure instead of leaving an unhandled error or succe
   assert.equal((await pending).code, 'START_FAILED');
   child.emit('close', -2);
   assert.equal(h.cleaned, 1);
+});
+
+test('legacy 4K preset requests exact-height video plus audio, with compatible merge containers and unique quality filename', async () => {
+  const h = harness();
+  const pending = h.handlers['download:start']({}, { url: 'https://example.com/video', format: 'best[height<=2160]' });
+  const { child, args } = h.processes[0];
+  assert.equal(args[args.indexOf('-f') + 1], formats.selectorForHeight(2160));
+  assert.equal(args[args.indexOf('--merge-output-format') + 1], 'mp4/mkv');
+  assert.match(args[args.indexOf('-o') + 1], /%\(height\)sp/);
+  assert.match(args[args.indexOf('-o') + 1], /%\(id\)s/);
+  assert.equal(args[args.indexOf('--format-sort') + 1], 'res,ext:mp4:m4a');
+  child.emit('spawn');
+  assert.equal((await pending).success, true);
+  child.stdout.emit('data', Buffer.from('[Merger] Merging formats'));
+  child.emit('close', 0);
+  assert.equal(h.events.some(e => e.data.status === 'merging'), true);
+  assert.equal(h.events.some(e => e.data.status === 'completed'), true);
+});
+
+test('automatic, MP3 and only-subtitle requests preserve their own policies', async () => {
+  for (const [opts, expected, merger] of [
+    [{}, formats.AUTO_SELECTOR, true],
+    [{ format: 'best' }, formats.AUTO_SELECTOR, true],
+    [{ format: 'best[height<=2160]', audioOnly: true }, 'bestaudio/best', false],
+    [{ format: 'best[height<=2160]', subtitleMode: 'only-subtitle' }, 'best', false],
+    [{ format: 'bestaudio' }, 'bestaudio', false],
+  ]) {
+    const h = harness();
+    const pending = h.handlers['download:start']({}, { url: 'https://example.com/video', ...opts });
+    const { child, args } = h.processes[0];
+    assert.equal(args[args.indexOf('-f') + 1], expected);
+    assert.equal(args.includes('--merge-output-format'), merger);
+    if (opts.audioOnly) assert.equal(args.includes('-x'), true);
+    if (opts.subtitleMode) assert.equal(args.includes('--skip-download'), true);
+    child.emit('spawn'); await pending; child.emit('close', 0);
+  }
+});
+
+test('missing FFmpeg rejects merge/MP3 before spawning, but permits original audio and only-subtitle', async () => {
+  for (const opts of [{ format: 'best[height<=2160]' }, { audioOnly: true }]) {
+    const h = harness(false, { missingFfmpeg: true });
+    const result = await h.handlers['download:start']({}, { url: 'https://example.com/video', ...opts });
+    assert.equal(result.code, 'FFMPEG_MISSING');
+    assert.equal(h.processes.length, 0);
+  }
+  for (const opts of [{ format: 'bestaudio' }, { subtitleMode: 'only-subtitle', format: 'best[height<=2160]' }]) {
+    const h = harness(false, { missingFfmpeg: true });
+    const pending = h.handlers['download:start']({}, { url: 'https://example.com/video', ...opts });
+    h.processes[0].child.emit('spawn');
+    assert.equal((await pending).success, true);
+    h.processes[0].child.emit('close', 0);
+  }
+});
+
+test('unavailable requested quality reports failure once, without lower-quality fallback', async () => {
+  const h = harness();
+  const pending = h.handlers['download:start']({}, { url: 'https://example.com/video', format: formats.selectorForHeight(2160) });
+  const child = h.processes[0].child;
+  child.emit('spawn'); await pending;
+  child.stderr.emit('data', Buffer.from('Requested format is not available. SECRET'));
+  child.emit('close', 1);
+  assert.equal(h.processes.length, 1);
+  const result = h.events.find(e => e.channel === 'download:status').data;
+  assert.equal(result.code, 'FORMAT_UNAVAILABLE');
+  assert.equal(result.status, 'failed');
+  assert.equal(JSON.stringify(h.events).includes('SECRET'), false);
 });
