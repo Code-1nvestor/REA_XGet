@@ -1,0 +1,115 @@
+{
+  "version": "1.0.1",
+  "testedOn": "2026-10-25",
+  "recordedOn": "2026-10-26",
+  "timezone": "Asia/Shanghai",
+  "buildSourceCommit": "ead8ff3309f06e8af9a77a6991ef3fdc6cbb2003",
+  "releaseTag": "v1.0.1",
+  "overall": "PARTIAL_PASS_QUALITY_MISMATCH",
+  "install": {
+    "passed": true,
+    "method": "Actual NSIS wizard; current-user installation",
+    "parentDirectoryConfirmedByUser": "E:/Program Files",
+    "directory": "E:/Program Files/XGet Clone Acceptance 1.0.1",
+    "installedFilesMatchPackage": [
+      "resources/app.asar",
+      "resources/resources/node.exe",
+      "resources/resources/yt-dlp.exe",
+      "resources/resources/ffmpeg/ffmpeg.exe"
+    ],
+    "uninstallTested": false
+  },
+  "parse": {
+    "passed": true,
+    "method": "Actual installed executable and visible UI",
+    "videoId": "8qwNyRDl-UY",
+    "title": "Jennifer Lopez & @davidguetta - On The Floor (Live @ Stade de France)",
+    "displayedDuration": "3:08",
+    "chromeRead": "User-authorized temporary read; Chrome process count verified zero before parsing"
+  },
+  "download": {
+    "completed": true,
+    "method": "Actual UI default quality option, then Start Download",
+    "selectedLabel": "4K (2160p) [webm]",
+    "selector": "best[height<=2160]",
+    "file": ".tmp_test/acceptance-1.0.1/downloads/Jennifer Lopez & @davidguetta - On The Floor (Live @ Stade de France).mp4",
+    "bytes": 98392383,
+    "sha256": "351033D8EC2FDBADF52B55D0F0CD2E8BC703E0BA7F1CC842D9929FE2FE920581",
+    "probe": {
+      "programs": [],
+      "stream_groups": [],
+      "streams": [
+        {
+          "codec_name": "aac",
+          "codec_type": "audio",
+          "sample_rate": "44100",
+          "channels": 2,
+          "avg_frame_rate": "0/0"
+        },
+        {
+          "codec_name": "h264",
+          "codec_type": "video",
+          "width": 1920,
+          "height": 1080,
+          "avg_frame_rate": "25/1"
+        }
+      ],
+      "format": {
+        "duration": "187.686893",
+        "size": "98392383"
+      }
+    },
+    "selectedQualitySatisfied": false
+  },
+  "playback": {
+    "basicPlaybackPassed": true,
+    "method": "Open Directory in XGet, double-click MP4, system-associated xfplay opened",
+    "observed": "Video image visible at approximately 00:00:05 / 00:03:07",
+    "fullVideoAndAudioDecode": {
+      "passed": true,
+      "command": "ffmpeg -hide_banner -v error -xerror -i <acceptance MP4> -map 0:v:0 -map 0:a:0 -f null -",
+      "exitCode": 0
+    },
+    "audioLevel": {
+      "meanDb": -15.1,
+      "peakDb": -0.3,
+      "silent": false
+    },
+    "physicalSpeakerOutputConfirmed": false,
+    "seekAndPauseTested": false,
+    "limitation": "Further player control was not approved. Computer Use later stopped by physical Escape; no further UI actions were taken."
+  },
+  "defects": [
+    {
+      "id": "R10",
+      "status": "REPRODUCED",
+      "expected": "Menu selection 2160p WebM",
+      "actual": "1920x1080 H264/AAC MP4",
+      "cause": "Menu uses <= height and a combined-stream best selector; format label is not applied as a constraint.",
+      "code": [
+        "src/renderer/js/app.js:422",
+        "src/renderer/js/app.js:423",
+        "main.js:263"
+      ]
+    }
+  ],
+  "ffmpegSeparateStreamMerge": {
+    "tested": false,
+    "reason": "A usable H264/AAC file does not prove separate video and audio were merged. The selector requested a combined stream."
+  },
+  "cleanup": {
+    "recordedOn": "2026-10-26",
+    "cookieReadDisabled": true,
+    "method": "Only useCookies changed to false after verifying app stopped and config timestamp/download directory still matched the acceptance setup.",
+    "otherConfigPreserved": true,
+    "mediaRetained": true,
+    "installationRetained": true
+  },
+  "scope": {
+    "sourceChanged": false,
+    "installerRebuilt": false,
+    "newVideoDownloadedOnRecordingDate": false,
+    "cookieExported": false,
+    "pushed": false
+  }
+}

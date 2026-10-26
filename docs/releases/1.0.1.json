@@ -9,7 +9,8 @@
     "bytes": 177365534,
     "sha256": "253CAB85DD6E974F0BDD3A548AFE3E6BD1F11234064E4CE0E82481D829C3F4D7",
     "authenticode": "NotSigned",
-    "installed": false
+    "installed": true,
+    "installedOn": "2026-10-25"
   },
   "build": {
     "electron": "32.3.3",
@@ -66,11 +67,17 @@
       "archiveTest": "7za t: exit 0, Everything is Ok; warning: There are data after the end of archive (embedded payload in installer)"
     },
     "notTested": [
-      "Installer installation/uninstallation",
-      "Real video download and FFmpeg merging",
+      "Installer uninstallation",
+      "Separate video/audio stream download and FFmpeg merging",
+      "Playback seeking and pause/resume",
+      "Physical speaker audio output",
       "Full legacy npm test suite",
       "Other audited functions"
-    ]
+    ],
+    "installedAcceptance": {
+      "record": "docs/releases/1.0.1-acceptance.json",
+      "summary": "Install, parse, file download, basic playback and full decode passed; selected 2160p WebM produced 1080p MP4, so overall acceptance is partial. Separate-stream merging not verified."
+    }
   },
   "remainingIssues": "See docs/PROJECT_STATUS.md and docs/RELEASE_1.0.1.md. R05 addressed at argument level only; R06 yt-dlp only; remaining baseline issues not fixed.",
   "git": {
@@ -78,5 +85,6 @@
     "remoteConfigured": false,
     "binariesIgnored": true,
     "previousInstallerRetained": "dist/XGetClone-Setup-1.0.0.exe"
-  }
+  },
+  "updatedOn": "2026-10-26"
 }
