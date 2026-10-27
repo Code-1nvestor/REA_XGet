@@ -12,7 +12,30 @@
     "bytes": 177366556,
     "sha256": "E67528F37EE2A376DDD2FB5214B13C2CE0B6C8E48B9AE4959EF56B79176E9663",
     "authenticode": "NotSigned",
-    "installed": false
+    "installed": true
+  },
+  "installation": {
+    "date": "2026-10-27",
+    "directory": "E:\\Program Files\\XGet Clone 1.0.2",
+    "method": "User-authorized NSIS GUI installation and launch",
+    "mainWindowOpened": true,
+    "fileVersion": "1.0.2",
+    "productVersion": "1.0.2.0",
+    "installedHashesMatchBuild": true,
+    "checkedFiles": [
+      "XGet Clone.exe",
+      "resources/app.asar",
+      "resources/resources/node.exe",
+      "resources/resources/yt-dlp.exe",
+      "resources/resources/ffmpeg/ffmpeg.exe",
+      "resources/resources/ffmpeg/ffprobe.exe"
+    ],
+    "desktopAndStartMenuShortcutsVerified": true,
+    "uninstallEntryVersion": "1.0.2",
+    "uninstallerPathVerified": true,
+    "oldInstalledExecutableRemovedByUpgrade": true,
+    "oldInstallerAndAcceptanceMediaRetained": true,
+    "onlineDownloadOrPlaybackRepeated": false
   },
   "build": {
     "electron": "32.3.3",
@@ -114,7 +137,7 @@
       "archiveTest": "7za t: exit 0, Everything is Ok; warning: There are data after the end of archive"
     },
     "notTested": [
-      "New installer installation/uninstallation",
+      "Uninstallation of 1.0.2",
       "Playback of the new AV1 4K output in a desktop player",
       "Full legacy npm test suite",
       "Other audited functions"
@@ -127,5 +150,5 @@
     "oldReleaseTagsRetained": true,
     "installerAndMediaIgnored": true
   },
-  "userAction": "Install 1.0.2 to replace the previously installed 1.0.1, or run current source with start.bat. Old installer and installed acceptance copy retained."
+  "userAction": "1.0.2 is installed and launched. Use the XGet Clone desktop or Start Menu shortcut. Old installer and acceptance media retained; old installed executable removed by NSIS upgrade."
 }
