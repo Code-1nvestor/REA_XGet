@@ -44,6 +44,18 @@
     "command": "node scripts/verify-toolchain.js && node node_modules/electron-builder/cli.js --win nsis"
   },
   "verification": {
+    "installedUIParse": {
+      "date": "2026-10-27",
+      "success": true,
+      "method": "Computer-use click in the actual installed 1.0.2 window using the user's current link",
+      "observed": ["video metadata", "4K (2160p) download option"],
+      "reproducedErrors": ["AUTH_REQUIRED with useCookies=false", "COOKIE_LOCKED with 13 Chrome processes"],
+      "chromeProcessCountBeforeSuccess": 0,
+      "processCheck": "Host-visible process enumeration; restricted enumeration previously missed Chrome processes",
+      "ordinaryConfigSavedByUser": {"useCookies": true, "cookieBrowser": "chrome", "privacyMode": false},
+      "downloadStarted": false,
+      "sourceOrInstallerChanged": false
+    },
     "moduleAndIPC": {
       "passed": 28,
       "failed": 0
