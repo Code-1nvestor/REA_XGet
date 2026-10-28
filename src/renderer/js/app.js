@@ -201,9 +201,11 @@
   async function refreshBrowserAuth() {
     try {
       const status = await window.api.browserAuth.status();
-      $('#browser-auth-status').textContent = status.needsReauth ? '需要重新授权：保持 Chrome 打开，登录 YouTube 并确认能播放，然后在扩展中重新授权。'
+      $('#browser-auth-status').textContent = status.protocolMismatch ? '扩展版本不匹配：请在 chrome://extensions 重新加载当前版本的 XGet 登录助手，然后重新连接。Chrome 无需关闭。'
+        : status.needsReauth ? '需要重新授权：保持 Chrome 打开，登录 YouTube 并确认能播放，然后在扩展中重新授权。'
         : status.authorized && status.connected ? '已连接且已授权。开启 Cookie 并保存设置后，可保持 Chrome 打开进行解析和下载。'
         : status.connected ? '扩展已连接，尚未授权。请点击扩展中的授权按钮。' : '扩展未连接。请按上方步骤完成一次性安装并授权。';
+      if (/^[a-f0-9]{8}$/.test(status.instanceId || '')) $('#browser-auth-status').textContent += ' 当前窗口编号：' + status.instanceId + '（应与扩展显示一致）。';
     } catch { $('#browser-auth-status').textContent = '暂时无法检查连接，请重新打开设置。'; }
   }
   $('#browser-auth-refresh').addEventListener('click', refreshBrowserAuth);

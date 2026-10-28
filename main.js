@@ -404,7 +404,11 @@ ipcMain.handle('download:start', async (event, opts) => {
     proc.stderr.on('data', (data) => {
       const text = data.toString();
       const task = downloadTasks.get(taskId);
-      if (task) task.stderrBuf = (task.stderrBuf + text).slice(-4000);
+      if (task) {
+        const diagnostics = task.stderrBuf + text;
+        task.sessionExpired = task.sessionExpired || ytdlp.isSessionExpired(diagnostics);
+        task.stderrBuf = diagnostics.slice(-4000);
+      }
       // Raw stderr stays in memory: it may contain account or proxy details.
     });
 
@@ -412,7 +416,8 @@ ipcMain.handle('download:start', async (event, opts) => {
       try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
       const task = downloadTasks.get(taskId);
       if (!task) return;
-      const error = task.authRevoked ? ytdlp.failure('BROWSER_AUTH_REVOKED') : code === 0 ? null : ytdlp.classifyError(task.startError, task.stderrBuf, jobConfig);
+      const error = task.authRevoked ? ytdlp.failure('BROWSER_AUTH_REVOKED') : code === 0 ? null
+        : task.sessionExpired && ytdlp.usesExtension(jobConfig) ? ytdlp.failure('SESSION_REAUTH_REQUIRED') : ytdlp.classifyError(task.startError, task.stderrBuf, jobConfig);
       if (error?.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
       task.stderrBuf = '';
       task.status = !error ? 'completed' : 'failed';

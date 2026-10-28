@@ -1,7 +1,7 @@
 'use strict';
 const status = document.getElementById('status');
 function show(result) {
-  status.textContent = result.error || (result.authorized && result.connected ? '已授权并连接，可返回 XGet 解析和下载。' : '尚未授权连接。请先在 XGet 设置中安装本机助手，然后点击授权。');
+  status.textContent = result.error || (result.authorized && result.connected ? `软件已确认授权并连接（窗口编号：${result.instanceId}），可返回 XGet 解析和下载。` : result.authorizationGranted ? '已保存授权，尚未获得当前软件的连接确认。请打开 XGet 并点击下方重新连接。' : '尚未授权连接。请先在 XGet 设置中安装本机助手，然后点击授权。');
 }
 document.getElementById('login').addEventListener('click', () => chrome.tabs.create({ url: 'https://www.youtube.com/' }));
 document.getElementById('authorize').addEventListener('click', async () => {

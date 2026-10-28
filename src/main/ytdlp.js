@@ -7,6 +7,7 @@ const { execFile } = require('child_process');
 const BROWSERS = new Set(['chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi']);
 const activeContexts = new Set();
 const ERRORS = {
+  BROWSER_EXTENSION_UPDATE_REQUIRED: ['Chrome 登录助手版本需要更新', '请在 Chrome 的 chrome://extensions 中重新加载 XGet YouTube 登录助手，然后打开扩展重新连接。若仍提示版本不匹配，请加载当前版本软件设置中打开的扩展文件夹。Chrome 无需关闭。'],
   BROWSER_AUTH_REVOKED: ['实时浏览器授权已撤销', '本次操作已停止。需要继续时，请在 Chrome 扩展中重新授权，并确认软件已开启 Cookie 且关闭隐私模式。'],
   BROWSER_EXTENSION_REQUIRED: ['Chrome 登录助手未连接', '请保持 Chrome 和 XGet 打开，在设置中安装本机助手、加载扩展，再点击扩展中的“授权 / 重新授权连接”。'],
   BROWSER_EXTENSION_TIMEOUT: ['Chrome 登录助手没有及时响应', '请保持 Chrome 打开，点击扩展中的“授权 / 重新授权连接”，再返回软件重试。'],
@@ -86,6 +87,7 @@ function classifyError(error, stderr = '', config = {}) {
   if (ERRORS[error?.code] && /^(BROWSER_|SESSION_)/.test(error.code)) return failure(error.code);
   // Only inspect raw text in memory. It can contain URLs, headers and local profile paths.
   const text = `${stderr}\n${error?.message || ''}`;
+  if (usesExtension(config) && isSessionExpired(text)) return failure('SESSION_REAUTH_REQUIRED');
   if (/could not copy.*cookie|cookie.*(?:locked|being used)|database is locked|permission denied.*cookies/i.test(text)) return failure('COOKIE_LOCKED');
   if (/decrypt|DPAPI|app.bound|v20 cookie/i.test(text)) return failure('COOKIE_DECRYPT');
   if (/could not find.*cookie|(?:cookie|profile).*does not exist|no such file.*cookie/i.test(text)) return failure('COOKIE_MISSING');
@@ -104,6 +106,10 @@ function classifyError(error, stderr = '', config = {}) {
   if (/video unavailable|private video|not available|has been removed|copyright/i.test(text)) return failure('UNAVAILABLE');
   if (['ENOENT', 'EACCES', 'EPERM'].includes(error?.code)) return failure('START_FAILED');
   return failure('UNKNOWN');
+}
+
+function isSessionExpired(text) {
+  return /(?:cookies?|session)[^\r\n]{0,120}(?:no longer valid|(?:has |have |is |are )?expired|have (?:likely )?been rotated)/i.test(text);
 }
 
 function createContext() {
@@ -175,4 +181,4 @@ async function parse(url, config, tools, dependencies = {}) {
   }
 }
 
-module.exports = { parse, validate, commonArgs, wantsCookies, usesExtension, prepareCookies, classifyError, createContext, cleanupAllContexts, publicInfo, failure };
+module.exports = { parse, validate, commonArgs, wantsCookies, usesExtension, prepareCookies, classifyError, isSessionExpired, createContext, cleanupAllContexts, publicInfo, failure };

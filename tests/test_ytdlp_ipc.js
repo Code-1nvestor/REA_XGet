@@ -89,6 +89,20 @@ test('revocation stops active extension download and reports cancellation clearl
   assert.equal(h.events.find(e => e.channel === 'download:status').data.code, 'BROWSER_AUTH_REVOKED');
 });
 
+test('download remembers expired session even when later stderr exceeds the diagnostic buffer', async () => {
+  const h = harness(false, { extension: true });
+  const pending = h.handlers['download:start'](h.event, { url: 'https://youtube.com/watch?v=test' });
+  await new Promise(resolve => setImmediate(resolve));
+  const child = h.processes[0].child;
+  child.emit('spawn'); await pending;
+  child.stderr.emit('data', Buffer.from('The provided YouTube account cookies are no longer valid. SECRET'));
+  child.stderr.emit('data', Buffer.from('x'.repeat(5000) + '\nHTTP Error 403'));
+  child.emit('close', 1);
+  assert.equal(h.events.find(e => e.channel === 'download:status').data.code, 'SESSION_REAUTH_REQUIRED');
+  assert.equal(h.bridge.invalidations, 1); assert.equal(h.cleaned, 1);
+  assert.equal(JSON.stringify(h.events).includes('SECRET'), false);
+});
+
 for (const packaged of [false, true]) {
   test(`parse IPC uses ${packaged ? 'packaged' : 'development'} runtime and returns structured errors`, async () => {
     const h = harness(packaged);

@@ -91,3 +91,12 @@ test('invocation cleanup only deletes its own temporary directory', () => {
   assert.equal(fs.existsSync(b.env.TEMP), true);
   b.cleanup();
 });
+
+test('explicit expired or rotated browser session takes priority over a later HTTP or format error', () => {
+  const cfg = { ...config, cookieSource: 'extension' };
+  for (const message of ['The provided YouTube account cookies are no longer valid. HTTP Error 403', 'Session has expired. Requested format is not available', 'Cookies have likely been rotated in the browser']) {
+    const error = ytdlp.classifyError(new Error('exit'), message, cfg);
+    assert.equal(error.code, 'SESSION_REAUTH_REQUIRED'); assert.match(error.action, /保持 Chrome 打开/);
+  }
+  assert.equal(ytdlp.classifyError(new Error('HTTP Error 403'), '', cfg).code, 'NETWORK');
+});

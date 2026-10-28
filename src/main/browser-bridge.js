@@ -16,6 +16,8 @@ class BrowserBridge {
     this.authorized = false;
     this.needsReauth = false;
     this.available = false;
+    this.instanceId = crypto.randomBytes(4).toString('hex');
+    this.protocolMismatch = false;
   }
   async start() {
     fs.mkdirSync(this.directory, { recursive: true });
@@ -31,20 +33,37 @@ class BrowserBridge {
     if (this.sockets.size >= 8) { socket.destroy(); return; }
     this.sockets.add(socket);
     let verified = false;
+    const connectionId = crypto.randomBytes(16).toString('hex');
     const timer = setTimeout(() => socket.destroy(), 5000);
     socket.on('error', () => {});
     socket.on('close', () => {
       clearTimeout(timer); this.sockets.delete(socket);
-      if (this.client === socket) { this.client = null; this.authorized = false; this.rejectPending('BROWSER_EXTENSION_REQUIRED'); }
+      if (this.client === socket) { this.client = null; this.authorized = false; this.protocolMismatch = false; this.rejectPending('BROWSER_EXTENSION_REQUIRED'); }
     });
     socket.on('data', decoder(message => {
       if (!verified) {
-        if (message.type !== 'hello' || message.token !== this.token || message.origin !== ORIGIN || this.client) { socket.destroy(); return; }
-        verified = true; clearTimeout(timer); this.client = socket;
-        socket.write(encode({ type: this.needsReauth ? 'reauth-required' : 'connected' }));
+        if (message.type !== 'hello' || message.token !== this.token || message.origin !== ORIGIN) { socket.destroy(); return; }
+        if (this.client && this.client !== socket) {
+          // Chrome may launch the replacement before the previous native host has closed.
+          const previous = this.client;
+          this.client = null; this.authorized = false;
+          this.rejectPending('BROWSER_EXTENSION_REQUIRED');
+          previous.destroy();
+        }
+        verified = true; clearTimeout(timer); this.client = socket; this.protocolMismatch = false;
+        socket.write(encode({ type: 'connected', protocol: 2, connectionId, instanceId: this.instanceId, needsReauth: this.needsReauth }));
         return;
       }
-      if (message.type === 'authorized') { this.authorized = true; this.needsReauth = false; return; }
+      if (this.client !== socket) { socket.destroy(); return; }
+      if (message.type === 'authorized') {
+        if (message.protocol !== 2 || message.connectionId !== connectionId || typeof message.requestId !== 'string' || !/^[a-zA-Z0-9-]{1,64}$/.test(message.requestId)) {
+          this.authorized = false; this.protocolMismatch = true;
+          socket.write(encode({ type: 'protocol-error', protocol: 2 })); return;
+        }
+        this.authorized = true; this.needsReauth = false; this.protocolMismatch = false;
+        socket.write(encode({ type: 'authorization-confirmed', protocol: 2, connectionId, requestId: message.requestId }));
+        return;
+      }
       if (message.type === 'revoked') { this.revoke(); return; }
       if (message.type !== 'cookies' || typeof message.id !== 'string') return;
       const pending = this.pending.get(message.id);
@@ -57,10 +76,11 @@ class BrowserBridge {
     }, () => socket.destroy()));
   }
   status() {
-    return { available: this.available, connected: !!this.client, authorized: this.authorized, needsReauth: this.needsReauth, extensionId: EXTENSION_ID };
+    return { available: this.available, connected: !!this.client, authorized: this.authorized, needsReauth: this.needsReauth, protocolMismatch: this.protocolMismatch, instanceId: this.instanceId, extensionId: EXTENSION_ID };
   }
   requestCookies(url) {
     if (!supportedUrl(url)) return Promise.reject(authError('BROWSER_SITE_UNSUPPORTED'));
+    if (this.protocolMismatch) return Promise.reject(authError('BROWSER_EXTENSION_UPDATE_REQUIRED'));
     if (this.needsReauth) return Promise.reject(authError('SESSION_REAUTH_REQUIRED'));
     if (!this.client) return Promise.reject(authError('BROWSER_EXTENSION_REQUIRED'));
     if (!this.authorized) return Promise.reject(authError('SESSION_REAUTH_REQUIRED'));
@@ -86,7 +106,7 @@ class BrowserBridge {
   disconnect() {
     this.rejectPending('BROWSER_EXTENSION_REQUIRED');
     for (const socket of this.sockets) socket.destroy();
-    this.client = null; this.authorized = false;
+    this.client = null; this.authorized = false; this.protocolMismatch = false;
   }
   close() {
     this.available = false; this.disconnect(); this.server?.close();
@@ -96,7 +116,7 @@ class BrowserBridge {
       if (JSON.parse(fs.readFileSync(target, 'utf8')).token === this.token) fs.unlinkSync(target);
     } catch { /* Already absent. */ }
   }
-  async install() {
+  writeHostFiles() {
     if (!this.available || process.platform !== 'win32') throw authError('BROWSER_SETUP_FAILED');
     // Fixed bundled files and fixed per-user registration; no renderer-supplied paths or origins.
     for (const [source, name] of [['native/browser-host.js', 'browser-host.js'], ['shared/native-protocol.js', 'native-protocol.js'], ['shared/browser-auth-policy.js', 'browser-auth-policy.js']]) {
@@ -107,6 +127,10 @@ class BrowserBridge {
     fs.writeFileSync(wrapper, `@echo off\r\nchcp 65001 >nul\r\nset NODE_OPTIONS=\r\nset NODE_PATH=\r\n"${this.nodePath}" "${path.join(this.directory, 'browser-host.js')}" %*\r\n`, 'utf8');
     const manifest = path.join(this.directory, 'native-host.json');
     fs.writeFileSync(manifest, JSON.stringify({ name: HOST, description: 'XGet YouTube browser authorization', path: wrapper, type: 'stdio', allowed_origins: [ORIGIN] }, null, 2));
+    return { manifest, wrapper };
+  }
+  async install() {
+    const { manifest } = this.writeHostFiles();
     await new Promise((resolve, reject) => execFile('reg.exe', ['add', `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${HOST}`, '/ve', '/t', 'REG_SZ', '/d', manifest, '/f'], { windowsHide: true, timeout: 10000 }, error => error ? reject(authError('BROWSER_SETUP_FAILED')) : resolve()));
     return { success: true };
   }
