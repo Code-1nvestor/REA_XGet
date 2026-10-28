@@ -8,11 +8,11 @@ const { EventEmitter } = require('events');
 const ytdlp = require('../src/main/ytdlp');
 const formats = require('../src/shared/format-selection');
 
-function harness(packaged = false, { missingFfmpeg = false } = {}) {
+function harness(packaged = false, { missingFfmpeg = false, extension = false, authError = null } = {}) {
   const handlers = {}, processes = [], events = [], logs = [];
   let cleaned = 0, captured;
   const context = vm.createContext({
-    console, __dirname: path.resolve(__dirname, '..'),
+    console, AbortController, __dirname: path.resolve(__dirname, '..'),
     process: { platform: 'win32', resourcesPath: 'C:\\Installed App\\resources' },
     require(name) {
       if (name === 'electron') return {
@@ -23,6 +23,7 @@ function harness(packaged = false, { missingFfmpeg = false } = {}) {
       if (name === './src/shared/format-selection') return formats;
       if (name === 'child_process') return { spawn: (exe, args, options) => {
         const child = new EventEmitter();
+        child.kill = () => child.emit('close', -1);
         child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
         processes.push({ child, exe, args, options });
         return child;
@@ -30,7 +31,7 @@ function harness(packaged = false, { missingFfmpeg = false } = {}) {
       if (name === './src/main/ytdlp') return {
         ...ytdlp,
         validate: (url, cfg, tools) => ytdlp.validate(url, cfg, tools, () => true),
-        createContext: () => ({ env: {}, cleanup: () => cleaned++ }),
+        createContext: () => ({ env: {}, writeCookies: () => 'C:\\isolated\\cookies.txt', cleanup: () => cleaned++ }),
         parse: async (url, cfg, tools) => { captured = { url, cfg, tools }; return ytdlp.failure('COOKIE_LOCKED'); },
       };
       if (name === './src/main/license') return { canDownload: () => ({ allowed: true }), getLevel: () => 'pro', LEVELS: { FREE: 'free' } };
@@ -41,9 +42,52 @@ function harness(packaged = false, { missingFfmpeg = false } = {}) {
     send: (channel, data) => events.push({ channel, data }),
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'), context);
-  vm.runInContext("config.useCookies = true; config.downloadDir = 'C:\\test-downloads'; mainWindow = { webContents: { send } };", context);
-  return { handlers, processes, events, logs, get cleaned() { return cleaned; }, get captured() { return captured; } };
+  vm.runInContext("config.useCookies = true; config.cookieSource = 'browser'; config.downloadDir = 'C:\\test-downloads'; mainWindow = { webContents: { send } };", context);
+  const frame = { url: require('url').pathToFileURL(path.resolve(__dirname, '../src/renderer/index.html')).href };
+  const sender = { mainFrame: frame, send: context.send };
+  context.testSender = sender;
+  const bridge = { authorized: true, calls: 0, invalidations: 0, requestCookies: async () => { bridge.calls++; if (authError) throw Object.assign(new Error(authError), { code: authError }); return 'test-only'; }, invalidate: () => { bridge.invalidations++; bridge.authorized = false; } };
+  context.testBridge = bridge;
+  if (extension) vm.runInContext("config.cookieSource = 'extension'; mainWindow = { webContents: testSender }; browserBridge = testBridge;", context);
+  return { handlers, processes, events, logs, bridge, event: { sender, senderFrame: frame }, context, get cleaned() { return cleaned; }, get captured() { return captured; } };
 }
+
+test('Chrome extension download obtains fresh state and reports website rejection as reauthorization', async () => {
+  const h = harness(true, { extension: true });
+  for (let i = 0; i < 2; i++) {
+    const pending = h.handlers['download:start'](h.event, { url: 'https://youtube.com/watch?v=test', format: 'best' });
+    await new Promise(resolve => setImmediate(resolve));
+    const { child, args } = h.processes[i];
+    assert.equal(args.includes('--cookies-from-browser'), false);
+    assert.equal(args[args.indexOf('--cookies') + 1], 'C:\\isolated\\cookies.txt');
+    child.emit('spawn'); assert.equal((await pending).success, true);
+    if (i === 1) child.stderr.emit('data', Buffer.from('Sign in to confirm you are not a bot SECRET'));
+    child.emit('close', i === 1 ? 1 : 0);
+  }
+  assert.equal(h.bridge.calls, 2); assert.equal(h.cleaned, 2); assert.equal(h.bridge.invalidations, 1);
+  const result = h.events.filter(e => e.channel === 'download:status').at(-1).data;
+  assert.equal(result.code, 'SESSION_REAUTH_REQUIRED'); assert.match(result.action, /保持 Chrome 打开/);
+  assert.equal(JSON.stringify([h.events, h.logs]).includes('SECRET'), false);
+});
+
+test('extension authorization failure or untrusted window cannot start downloader', async () => {
+  const h = harness(false, { extension: true, authError: 'BROWSER_EXTENSION_REQUIRED' });
+  assert.equal((await h.handlers['download:start']({}, { url: 'https://youtube.com/watch?v=test' })).code, 'BROWSER_AUTH_INVALID');
+  assert.equal(h.bridge.calls, 0);
+  assert.equal((await h.handlers['download:start'](h.event, { url: 'https://youtube.com/watch?v=test' })).code, 'BROWSER_EXTENSION_REQUIRED');
+  assert.equal(h.processes.length, 0); assert.equal(h.cleaned, 1);
+  assert.equal((await h.handlers['browserAuth:install']({})).success, false);
+});
+
+test('revocation stops active extension download and reports cancellation clearly', async () => {
+  const h = harness(false, { extension: true });
+  const pending = h.handlers['download:start'](h.event, { url: 'https://youtube.com/watch?v=test' });
+  await new Promise(resolve => setImmediate(resolve));
+  h.processes[0].child.emit('spawn'); await pending;
+  vm.runInContext('revokeBrowserJobs()', h.context);
+  assert.equal(h.cleaned, 1);
+  assert.equal(h.events.find(e => e.channel === 'download:status').data.code, 'BROWSER_AUTH_REVOKED');
+});
 
 for (const packaged of [false, true]) {
   test(`parse IPC uses ${packaged ? 'packaged' : 'development'} runtime and returns structured errors`, async () => {

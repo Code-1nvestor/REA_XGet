@@ -105,6 +105,7 @@
     $('#set-mp4').checked = state.config.preferMp4;
     $('#set-cookies').checked = state.config.useCookies;
     $('#set-cookie-browser').value = state.config.cookieBrowser;
+    $('#set-cookie-source').value = state.config.cookieSource || 'extension';
     $('#set-privacy').checked = state.config.privacyMode;
     $('#set-sound').checked = state.config.playSound;
     // 代理设置
@@ -193,8 +194,27 @@
   function openSettings() {
     $('#settings-modal').classList.add('show');
     refreshLicenseUI();
+    refreshBrowserAuth();
   }
   window.openSettings = openSettings;
+
+  async function refreshBrowserAuth() {
+    try {
+      const status = await window.api.browserAuth.status();
+      $('#browser-auth-status').textContent = status.needsReauth ? '需要重新授权：保持 Chrome 打开，登录 YouTube 并确认能播放，然后在扩展中重新授权。'
+        : status.authorized && status.connected ? '已连接且已授权。开启 Cookie 并保存设置后，可保持 Chrome 打开进行解析和下载。'
+        : status.connected ? '扩展已连接，尚未授权。请点击扩展中的授权按钮。' : '扩展未连接。请按上方步骤完成一次性安装并授权。';
+    } catch { $('#browser-auth-status').textContent = '暂时无法检查连接，请重新打开设置。'; }
+  }
+  $('#browser-auth-refresh').addEventListener('click', refreshBrowserAuth);
+  for (const [id, operation] of [['install', 'install'], ['folder', 'openFolder'], ['revoke', 'revoke']]) {
+    $('#browser-auth-' + id).addEventListener('click', async () => {
+      try {
+        const result = await window.api.browserAuth[operation]();
+        $('#browser-auth-status').textContent = result.success ? ({ install: '本机助手已安装。下一步：加载扩展，并在扩展中授权连接。', folder: '已打开扩展文件夹，请在 Chrome 中加载该文件夹。', revoke: '已撤销实时授权并停止相关任务。' })[id] : `${result.error || '操作失败'} ${result.action || ''}`;
+      } catch { $('#browser-auth-status').textContent = '操作未完成，请重试。'; }
+    });
+  }
 
   $('#btn-settings').addEventListener('click', openSettings);
 
@@ -215,6 +235,7 @@
       preferMp4: $('#set-mp4').checked,
       useCookies: $('#set-cookies').checked,
       cookieBrowser: $('#set-cookie-browser').value,
+      cookieSource: $('#set-cookie-source').value,
       privacyMode: $('#set-privacy').checked,
       playSound: $('#set-sound').checked,
       proxy: {
@@ -324,7 +345,7 @@
     // 视频信息
     const videoDiv = document.createElement('div');
     videoDiv.className = 'parse-video-info';
-    const thumb = info.thumbnail ? `<img src="${info.thumbnail}" onerror="this.style.display='none'">` : '<div style="width:160px;height:90px;background:var(--bg-tertiary);border-radius:4px;"></div>';
+    const thumb = info.thumbnail ? `<img src="${escapeHtml(info.thumbnail)}" onerror="this.style.display='none'">` : '<div style="width:160px;height:90px;background:var(--bg-tertiary);border-radius:4px;"></div>';
     videoDiv.innerHTML = `
       ${thumb}
       <div class="info">
@@ -401,7 +422,7 @@
   function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = String(text || '');
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   // ===== 解析弹窗操作 =====
@@ -657,7 +678,7 @@
     div.dataset.id = item.id;
 
     const thumbHtml = item.thumb
-      ? `<img class="dl-thumb" src="${item.thumb}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`
+      ? `<img class="dl-thumb" src="${escapeHtml(item.thumb)}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`
       : `<div class="dl-thumb" style="display:flex;align-items:center;justify-content:center;">📹</div>`;
 
     div.innerHTML = `

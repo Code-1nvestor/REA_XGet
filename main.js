@@ -5,12 +5,14 @@
 const { app, BrowserWindow, ipcMain, clipboard, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 
 // ---------- Cookie 模块 ----------
 const cookieModule = require('./src/main/cookies');
 const ytdlp = require('./src/main/ytdlp');
 const formatSelection = require('./src/shared/format-selection');
+const { BrowserBridge } = require('./src/main/browser-bridge');
 // ---------- 转换器 / 浏览器嗅探模块 ----------
 const converterModule = require('./src/main/converter');
 const browserModule = require('./src/main/browser');
@@ -49,8 +51,9 @@ const DEFAULT_CONFIG = {
   cacheDir: '',      // app ready 后填充
   maxConcurrent: 3,
   speedLimit: 'unlimited',
-  useCookies: false,   // 默认关闭（Chrome运行时Cookie库被锁会导致解析/下载失败，需要时再开启）
+  useCookies: false,   // 用户主动开启并授权后才读取登录状态
   cookieBrowser: 'chrome',
+  cookieSource: 'extension',
   proxy: { enabled: false, type: 'http', server: '127.0.0.1', port: '' },
   preferMp4: true,
   convertToMp3: false,
@@ -67,6 +70,36 @@ const DEFAULT_CONFIG = {
 
 let mainWindow = null;
 let config = { ...DEFAULT_CONFIG };
+let browserBridge = null;
+const browserParses = new Set();
+function revokeBrowserJobs() {
+  for (const controller of browserParses) controller.abort();
+  for (const task of downloadTasks.values()) if (task.browserAuth && ['downloading', 'merging'].includes(task.status)) { task.authRevoked = true; task.proc.kill('SIGKILL'); }
+}
+async function browserCookieProvider(url) {
+  if (!browserBridge || !ytdlp.usesExtension(config)) throw Object.assign(new Error('SESSION_REAUTH_REQUIRED'), { code: 'SESSION_REAUTH_REQUIRED' });
+  const cookies = await browserBridge.requestCookies(url);
+  if (!ytdlp.usesExtension(config) || !browserBridge.authorized) throw Object.assign(new Error('SESSION_REAUTH_REQUIRED'), { code: 'SESSION_REAUTH_REQUIRED' });
+  return cookies;
+}
+function trustedMainFrame(event) {
+  return !!event.senderFrame && event.sender === mainWindow?.webContents && event.senderFrame === mainWindow?.webContents.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, 'src/renderer/index.html')).href;
+}
+for (const operation of ['status', 'install', 'openFolder', 'revoke']) {
+  ipcMain.handle(`browserAuth:${operation}`, async event => {
+    if (!trustedMainFrame(event)) return { success: false, error: '不允许此窗口操作浏览器授权。' };
+    try {
+      if (!browserBridge) return ytdlp.failure('BROWSER_SETUP_FAILED');
+      if (operation === 'status') return browserBridge.status();
+      if (operation === 'install') return await browserBridge.install();
+      if (operation === 'openFolder') {
+        const error = await shell.openPath(path.join(RESOURCES_DIR, 'chrome-extension'));
+        return error ? ytdlp.failure('BROWSER_SETUP_FAILED') : { success: true };
+      }
+      browserBridge.revoke(); return { success: true };
+    } catch { return ytdlp.failure('BROWSER_SETUP_FAILED'); }
+  });
+}
 
 // ---------- 配置管理 ----------
 function ensureDataDir() {
@@ -142,6 +175,7 @@ function createWindow() {
 ipcMain.handle('config:get', () => config);
 
 ipcMain.handle('config:set', (event, patch) => {
+  const wasExtension = ytdlp.usesExtension(config);
   config = { ...config, ...patch };
   // 嵌套对象合并（如 proxy）
   if (patch.proxy) {
@@ -150,6 +184,7 @@ ipcMain.handle('config:set', (event, patch) => {
   if (patch.licenseServer) {
     config.licenseServer = { ...DEFAULT_CONFIG.licenseServer, ...config.licenseServer, ...patch.licenseServer };
   }
+  if (wasExtension && !ytdlp.usesExtension(config)) browserBridge?.revoke();
   saveConfig();
   ensureDataDir();
   return config;
@@ -187,9 +222,16 @@ ipcMain.handle('shell:showItemInFolder', (event, p) => {
 // ---------- IPC: yt-dlp 解析 ----------
 // Cookie failures remain visible; never silently retry as an anonymous user.
 ipcMain.handle('ytdlp:parse', async (event, url) => {
-  const result = await ytdlp.parse(url, { ...config, proxy: { ...config.proxy } }, TOOLS);
-  if (!result.success) toolsModule.log('warn', '解析失败: ' + result.code);
-  return result;
+  const jobConfig = { ...config, proxy: { ...config.proxy } };
+  if (ytdlp.usesExtension(jobConfig) && !trustedMainFrame(event)) return ytdlp.failure('BROWSER_AUTH_INVALID');
+  const controller = ytdlp.usesExtension(jobConfig) ? new AbortController() : null;
+  if (controller) browserParses.add(controller);
+  try {
+    const result = await ytdlp.parse(url, jobConfig, TOOLS, { cookieProvider: browserCookieProvider, signal: controller?.signal });
+    if (result.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
+    if (!result.success) toolsModule.log('warn', '解析失败: ' + result.code);
+    return result;
+  } finally { if (controller) browserParses.delete(controller); }
 });
 
 // ---------- IPC: 下载管理 ----------
@@ -219,6 +261,7 @@ ipcMain.handle('download:start', async (event, opts) => {
     playlistIndex = false,    // 播放列表文件名加数字索引
   } = opts;
   const jobConfig = { ...config, proxy: { ...config.proxy } };
+  if (ytdlp.usesExtension(jobConfig) && !trustedMainFrame(event)) return ytdlp.failure('BROWSER_AUTH_INVALID');
   const invalid = ytdlp.validate(url, jobConfig, TOOLS);
   if (invalid) return invalid;
   let selectedFormat;
@@ -241,10 +284,24 @@ ipcMain.handle('download:start', async (event, opts) => {
     return { success: false, error: check.reason, licenseBlocked: true };
   }
 
+  let preparedContext;
+  let cookieFile;
+  if (ytdlp.usesExtension(jobConfig)) {
+    try {
+      preparedContext = ytdlp.createContext();
+      cookieFile = await ytdlp.prepareCookies(preparedContext, url, jobConfig, browserCookieProvider);
+    } catch (error) {
+      try { preparedContext?.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
+      const result = ytdlp.classifyError(error, '', jobConfig);
+      if (result.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
+      return result;
+    }
+  }
+
   return new Promise((resolve) => {
     const taskId = `task_${++taskCounter}`;
     let context;
-    try { context = ytdlp.createContext(); }
+    try { context = preparedContext || ytdlp.createContext(); }
     catch (error) { resolve(ytdlp.classifyError(error)); return; }
 
     // 免费版：计入每日下载次数
@@ -266,7 +323,7 @@ ipcMain.handle('download:start', async (event, opts) => {
 
     // Parsing and downloading share runtime, proxy and Cookie policy.
     function buildDownloadArgs() {
-      const args = [...ytdlp.commonArgs(jobConfig, TOOLS), '--newline', '--progress', '--no-part', '-o', outputTemplate];
+      const args = [...ytdlp.commonArgs(jobConfig, TOOLS, cookieFile), '--newline', '--progress', '--no-part', '-o', outputTemplate];
       args.push('-f', selectedFormat);
       if (needsMerge) args.push('--merge-output-format', jobConfig.preferMp4 ? 'mp4/mkv' : 'mkv');
 
@@ -313,7 +370,7 @@ ipcMain.handle('download:start', async (event, opts) => {
       resolve(ytdlp.classifyError(error));
       return;
     }
-    downloadTasks.set(taskId, { proc, status: 'downloading', progress: 0, url, format: selectedFormat, stderrBuf: '' });
+    downloadTasks.set(taskId, { proc, browserAuth: ytdlp.usesExtension(jobConfig), status: 'downloading', progress: 0, url, format: selectedFormat, stderrBuf: '' });
     proc.once('spawn', () => resolve({ success: true, taskId }));
     proc.once('error', error => {
       const task = downloadTasks.get(taskId);
@@ -355,9 +412,10 @@ ipcMain.handle('download:start', async (event, opts) => {
       try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
       const task = downloadTasks.get(taskId);
       if (!task) return;
-      const error = code === 0 ? null : ytdlp.classifyError(task.startError, task.stderrBuf, jobConfig);
+      const error = task.authRevoked ? ytdlp.failure('BROWSER_AUTH_REVOKED') : code === 0 ? null : ytdlp.classifyError(task.startError, task.stderrBuf, jobConfig);
+      if (error?.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
       task.stderrBuf = '';
-      task.status = code === 0 ? 'completed' : 'failed';
+      task.status = !error ? 'completed' : 'failed';
       if (mainWindow) {
         mainWindow.webContents.send('download:status', { taskId, status: task.status, exitCode: code, ...(error || {}) });
         if (code === 0) mainWindow.webContents.send('download:progress', { taskId, percent: 100 });
@@ -739,7 +797,10 @@ ipcMain.handle('license:refreshOnline', async () => {
 // ---------- 应用生命周期 ----------
 // 禁用 GPU 硬件加速（兼容沙箱/虚拟环境，避免 GPU 进程崩溃）
 app.disableHardwareAcceleration();
-app.whenReady().then(() => {
+const ownsAppInstance = !app.requestSingleInstanceLock || app.requestSingleInstanceLock();
+if (!ownsAppInstance) app.quit();
+app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
+if (ownsAppInstance) app.whenReady().then(async () => {
   // app ready 后才能调用 getPath
   APP_DATA_DIR = path.join(app.getPath('userData'), 'XGetClone');
   CONFIG_FILE = path.join(APP_DATA_DIR, 'config.json');
@@ -757,6 +818,8 @@ app.whenReady().then(() => {
   ensureDataDir();
   loadConfig();
   ensureDataDir(); // loadConfig 后再次确保目录存在
+  browserBridge = new BrowserBridge({ directory: path.join(APP_DATA_DIR, 'browser-bridge'), nodePath: TOOLS.node, sourceRoot: path.join(__dirname, 'src'), onRevoke: revokeBrowserJobs });
+  try { await browserBridge.start(); } catch { toolsModule.log('warn', 'BROWSER_BRIDGE_START_FAILED'); }
 
   // 初始化授权与下载计数
   licenseModule.initLicense(path.join(APP_DATA_DIR, 'license.dat'));
@@ -775,6 +838,8 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  browserBridge?.close();
+  for (const controller of browserParses) controller.abort();
   // 终止所有下载进程
   for (const task of downloadTasks.values()) {
     if (task.proc) task.proc.kill('SIGKILL');
@@ -784,4 +849,12 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     app.quit();
   }
+});
+// Normal quit also removes this process's invocation folders if close callbacks have not run yet.
+app.on('will-quit', () => {
+  browserBridge?.close();
+  for (const controller of browserParses) controller.abort();
+  for (const task of downloadTasks.values()) if (task.proc) task.proc.kill('SIGKILL');
+  converterModule.cancelAll();
+  ytdlp.cleanupAllContexts();
 });

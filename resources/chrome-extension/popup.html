@@ -1,0 +1,9 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>XGet 登录助手</title><link rel="stylesheet" href="popup.css"></head>
+<body><h1>XGet 登录助手</h1><p>仅支持 YouTube。授权后，软件在你解析或下载时读取 YouTube Cookie，无需关闭 Chrome。</p>
+<p>Cookie 相当于登录凭证：仅通过本机助手交给 XGet，不上传到助手服务器。XGet 会为当前任务生成临时 Cookie 文件，任务结束后删除。</p>
+<p id="status" role="status">正在检查连接…</p>
+<button id="login">打开 YouTube，登录并确认能播放</button>
+<button id="authorize">授权 / 重新授权连接</button>
+<button id="revoke">撤销授权</button>
+<p>登录过期或出现真人验证时：完成上面的登录步骤，再点击重新授权，返回 XGet 重试。不要关闭浏览器。</p>
+<script src="popup.js"></script></body></html>

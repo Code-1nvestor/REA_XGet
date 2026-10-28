@@ -1,11 +1,19 @@
-// Shared parsing/download options. Never export cookies or return raw subprocess logs to the UI.
+// Shared parsing/download options. Never return cookies or raw subprocess logs to the UI.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
 const BROWSERS = new Set(['chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi']);
+const activeContexts = new Set();
 const ERRORS = {
+  BROWSER_AUTH_REVOKED: ['实时浏览器授权已撤销', '本次操作已停止。需要继续时，请在 Chrome 扩展中重新授权，并确认软件已开启 Cookie 且关闭隐私模式。'],
+  BROWSER_EXTENSION_REQUIRED: ['Chrome 登录助手未连接', '请保持 Chrome 和 XGet 打开，在设置中安装本机助手、加载扩展，再点击扩展中的“授权 / 重新授权连接”。'],
+  BROWSER_EXTENSION_TIMEOUT: ['Chrome 登录助手没有及时响应', '请保持 Chrome 打开，点击扩展中的“授权 / 重新授权连接”，再返回软件重试。'],
+  BROWSER_SITE_UNSUPPORTED: ['实时 Chrome 授权目前仅支持 YouTube', '其他网站请在设置中明确选择旧版数据库读取方式，或关闭 Cookie 后重试。'],
+  BROWSER_AUTH_INVALID: ['浏览器返回的登录数据无法使用', '软件已停止本次请求。请更新登录助手扩展并重新授权；不要手动修改 Cookie。'],
+  BROWSER_SETUP_FAILED: ['本机助手安装失败', '请确认完整安装包已安装且当前用户目录可写，再在设置中重试安装本机助手。'],
+  SESSION_REAUTH_REQUIRED: ['登录状态已失效或网站要求重新验证', '保持 Chrome 打开，在 YouTube 重新登录或完成真人验证，确认同一视频能播放；点击 XGet 登录助手扩展中的“授权 / 重新授权连接”，然后返回软件重试。网络或账户限制也可能触发网站验证。'],
   INVALID_URL: ['链接无效', '请粘贴完整的 http 或 https 视频网址。'],
   TOOL_MISSING: ['缺少视频解析组件', '请重新安装完整安装包，检查安全软件是否隔离了 yt-dlp.exe。'],
   RUNTIME_MISSING: ['缺少 JavaScript 运行组件', '请重新安装完整安装包，检查安全软件是否隔离了 node.exe。'],
@@ -33,6 +41,15 @@ function failure(code) {
 function wantsCookies(config) {
   return !!(config.useCookies && !config.privacyMode);
 }
+function usesExtension(config) {
+  return wantsCookies(config) && config.cookieBrowser === 'chrome' && config.cookieSource === 'extension';
+}
+
+async function prepareCookies(context, url, config, provider) {
+  if (!usesExtension(config)) return undefined;
+  if (!provider) throw Object.assign(new Error('BROWSER_EXTENSION_REQUIRED'), { code: 'BROWSER_EXTENSION_REQUIRED' });
+  return context.writeCookies(await provider(url));
+}
 
 function validate(url, config, tools, exists = fs.existsSync) {
   try {
@@ -45,7 +62,7 @@ function validate(url, config, tools, exists = fs.existsSync) {
   return null;
 }
 
-function commonArgs(config, tools) {
+function commonArgs(config, tools, cookieFile) {
   const args = [
     '--ignore-config', '--no-cache-dir', '--no-remote-components', '--encoding', 'utf-8',
     '--no-js-runtimes', '--js-runtimes', `node:${tools.node}`,
@@ -55,13 +72,18 @@ function commonArgs(config, tools) {
     const proxy = config.proxy;
     args.push('--proxy', `${proxy.type}://${proxy.server}${proxy.port ? ':' + proxy.port : ''}`);
   }
-  if (wantsCookies(config)) args.push('--cookies-from-browser', config.cookieBrowser);
+  if (usesExtension(config)) {
+    if (!cookieFile) throw Object.assign(new Error('BROWSER_EXTENSION_REQUIRED'), { code: 'BROWSER_EXTENSION_REQUIRED' });
+    args.push('--cookies', cookieFile);
+  } else if (wantsCookies(config)) args.push('--cookies-from-browser', config.cookieBrowser);
   // Resolution must win over container preference, including automatic downloads.
   if (config.preferMp4) args.push('--format-sort', 'res,ext:mp4:m4a');
   return args;
 }
 
 function classifyError(error, stderr = '', config = {}) {
+  if (usesExtension(config) && error?.name === 'AbortError') return failure('BROWSER_AUTH_REVOKED');
+  if (ERRORS[error?.code] && /^(BROWSER_|SESSION_)/.test(error.code)) return failure(error.code);
   // Only inspect raw text in memory. It can contain URLs, headers and local profile paths.
   const text = `${stderr}\n${error?.message || ''}`;
   if (/could not copy.*cookie|cookie.*(?:locked|being used)|database is locked|permission denied.*cookies/i.test(text)) return failure('COOKIE_LOCKED');
@@ -70,6 +92,7 @@ function classifyError(error, stderr = '', config = {}) {
   if (/requested format.*not available|no video formats found|no suitable formats/i.test(text)) return failure('FORMAT_UNAVAILABLE');
   if (/ffmpeg.*(?:not found|not installed)|(?:not found|not installed).*ffmpeg/i.test(text)) return failure('FFMPEG_MISSING');
   if (/sign in|not a bot|login.required|use --cookies|authentication required/i.test(text)) {
+    if (usesExtension(config)) return failure('SESSION_REAUTH_REQUIRED');
     const result = failure('AUTH_REQUIRED');
     if (wantsCookies(config)) result.action = '已尝试使用所选浏览器 Cookie，但网站仍要求验证。请在该浏览器确认登录和播放正常，完全退出后重试；也可能存在网络或账户访问限制。';
     else if (config.privacyMode) result.action = '隐私模式禁止读取浏览器 Cookie。若希望使用登录状态，请在设置中关闭隐私模式、启用 Cookie 并选择浏览器；保存后完全退出浏览器再试。';
@@ -89,15 +112,29 @@ function createContext() {
   const env = { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir };
   delete env.NODE_OPTIONS;
   delete env.NODE_PATH;
-  return {
+  const context = {
     env,
+    writeCookies(text) {
+      const target = path.join(dir, 'cookies.txt');
+      fs.writeFileSync(target, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return target;
+    },
     cleanup() {
       // Only remove the directory created by this invocation, never the user's temp root.
-      if (!fs.existsSync(dir)) return;
+      if (!fs.existsSync(dir)) { activeContexts.delete(context); return; }
       if (fs.realpathSync(dir) !== dir || path.dirname(dir) !== base || !path.basename(dir).startsWith('xget-ytdlp-')) throw new Error('Unsafe temporary path');
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      activeContexts.delete(context);
     },
   };
+  activeContexts.add(context);
+  return context;
+}
+
+function cleanupAllContexts() {
+  for (const context of activeContexts) {
+    try { context.cleanup(); } catch { console.warn('[yt-dlp] TEMP_CLEANUP_FAILED'); }
+  }
 }
 
 function publicInfo(info) {
@@ -118,11 +155,12 @@ async function parse(url, config, tools, dependencies = {}) {
   let context;
   try {
     context = (dependencies.createContext || createContext)();
-    const args = [...commonArgs(config, tools), '--skip-download', '--dump-json', '--no-playlist', '--socket-timeout', '20'];
+    const cookieFile = usesExtension(config) ? await prepareCookies(context, url, config, dependencies.cookieProvider) : undefined;
+    const args = [...commonArgs(config, tools, cookieFile), '--skip-download', '--dump-json', '--no-playlist', '--socket-timeout', '20'];
     args.push('--', url);
     const { error, stdout, stderr } = await new Promise(resolve => {
       (dependencies.execFile || execFile)(tools.ytDlp, args, {
-        maxBuffer: 10 * 1024 * 1024, timeout: 60000, windowsHide: true, encoding: 'utf8', env: context.env,
+        maxBuffer: 10 * 1024 * 1024, timeout: 60000, windowsHide: true, encoding: 'utf8', env: context.env, signal: dependencies.signal,
       }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
     });
     if (error) return classifyError(error, stderr, config);
@@ -137,4 +175,4 @@ async function parse(url, config, tools, dependencies = {}) {
   }
 }
 
-module.exports = { parse, validate, commonArgs, wantsCookies, classifyError, createContext, publicInfo, failure };
+module.exports = { parse, validate, commonArgs, wantsCookies, usesExtension, prepareCookies, classifyError, createContext, cleanupAllContexts, publicInfo, failure };

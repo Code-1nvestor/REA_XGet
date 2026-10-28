@@ -5,6 +5,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  browserAuth: {
+    status: () => ipcRenderer.invoke('browserAuth:status'),
+    install: () => ipcRenderer.invoke('browserAuth:install'),
+    openFolder: () => ipcRenderer.invoke('browserAuth:openFolder'),
+    revoke: () => ipcRenderer.invoke('browserAuth:revoke'),
+  },
   // 配置
   config: {
     get: () => ipcRenderer.invoke('config:get'),

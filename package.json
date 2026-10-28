@@ -1,6 +1,6 @@
 {
   "name": "xget-clone",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Clean-room reimplementation of Aigosoft XGet (Video Converter Pro)",
   "main": "main.js",
   "scripts": {
@@ -15,7 +15,8 @@
     "prepare:runtime": "node scripts/prepare-runtime.js",
     "verify:toolchain": "node scripts/verify-toolchain.js",
     "test:format-engine": "node --test tests/test_format_engine.js",
-    "test:quality-live": "node tests/run_quality_e2e.js"
+    "test:quality-live": "node tests/run_quality_e2e.js",
+    "test:browser-auth": "node --test tests/test_browser_auth.js tests/test_extension_worker.js tests/test_ytdlp_ipc.js"
   },
   "author": "REA_XGet Project",
   "license": "MIT",
@@ -27,7 +28,7 @@
     "appId": "com.xgetclone.app",
     "productName": "XGet Clone",
     "directories": {
-      "output": "dist/1.0.2"
+      "output": "dist/1.0.3"
     },
     "files": [
       "main.js",

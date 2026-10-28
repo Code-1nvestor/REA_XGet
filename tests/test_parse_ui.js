@@ -13,6 +13,7 @@ for (const [channel, callback] of Object.entries({
   'tools:check': () => ({ ytDlp: true, node: true }),
   'license:get': () => ({ level: 'free', dailyCount: 0, freeLimits: { dailyDownloads: 5 } }),
   'floatball:getState': () => false,
+  'browserAuth:status': () => ({ connected: true, authorized: true }),
   'download:start': (event, opts) => { downloads.push(opts); return { success: true, taskId: 'ui_' + downloads.length }; },
   'ytdlp:parse': async () => {
     calls++;
@@ -40,6 +41,9 @@ app.whenReady().then(async () => {
     assert.equal(state.visible, true); assert.equal(state.code, '错误编号：COOKIE_LOCKED'); assert.equal(state.injected, false); assert.equal(state.enabled, true);
     await evaluate("document.querySelector('#parse-error-settings').click()");
     assert.equal(await evaluate("document.querySelector('#settings-modal').classList.contains('show')"), true);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.match(await evaluate("document.querySelector('#browser-auth-status').textContent"), /已连接且已授权/);
+    assert.equal(await evaluate("document.querySelector('#set-cookie-source').value"), 'extension');
     await new Promise(resolve => setTimeout(resolve, 2700));
     assert.equal(await evaluate("document.querySelector('#parse-error').hidden"), false, 'Error must outlast the old toast timeout');
     mode = 'throw';
@@ -56,6 +60,10 @@ app.whenReady().then(async () => {
     assert.equal(downloads[0].format, 'bestvideo[height=2160]+bestaudio/best[height=2160][acodec!=none][vcodec!=none]');
     await evaluate("document.querySelector('#oc-quality').value = 'best[height<=2160]'; document.querySelector('#oc-save').click(); window.xgetAnalyzeUrl('https://example.com/video')");
     assert.equal(downloads[1].format, 'bestvideo[height=2160]+bestaudio/best[height=2160][acodec!=none][vcodec!=none]');
+    win.webContents.send('download:status', { taskId: 'ui_1', status: 'failed', code: 'SESSION_REAUTH_REQUIRED', error: '登录状态已失效或网站要求重新验证', action: '保持 Chrome 打开，在 YouTube 登录并在扩展中重新授权。' });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.match(await evaluate("document.querySelector('#parse-error-action').textContent"), /保持 Chrome 打开/);
+    assert.equal(await evaluate("document.querySelector('#parse-error').hidden"), false);
     console.log('PASS UI: parse errors/recovery, exact 4K selection, parse-download IPC, one-click presets');
     win.destroy();
     app.exit(0);

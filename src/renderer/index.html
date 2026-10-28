@@ -573,6 +573,9 @@
     .setting-row .label { font-size: 13px; }
     .setting-row .desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
     .setting-row .control { display: flex; gap: 8px; align-items: center; }
+    .setting-row:has(#set-cookies), .setting-row:has(#set-cookie-source) { flex-direction: column; align-items: stretch; gap: 8px; }
+    .setting-row:has(#set-cookies) .control, .setting-row:has(#set-cookie-source) .control { flex-wrap: wrap; }
+    #set-extract-cookies, #browser-auth-install, #browser-auth-folder, #browser-auth-refresh, #browser-auth-revoke { white-space: nowrap; }
 
     /* ===== 提示 ===== */
     #toast {
@@ -975,7 +978,7 @@
       <div class="setting-row">
         <div>
           <div class="label">使用浏览器 Cookie</div>
-          <div class="desc">读取所选浏览器的登录状态用于解析和下载；请先完全退出浏览器。隐私模式开启时不读取。</div>
+          <div class="desc">隐私模式开启时不读取。Chrome 实时授权支持 YouTube，可保持浏览器打开；其他浏览器使用旧版方式。</div>
         </div>
         <div class="control">
           <input type="checkbox" id="set-cookies" />
@@ -986,6 +989,22 @@
           </select>
           <button class="btn-default btn-small" id="set-extract-cookies">检测浏览器</button>
         </div>
+      </div>
+      <div class="setting-row">
+        <div><div class="label">Chrome 登录状态来源</div><div class="desc">实时授权需要一次性安装扩展与本机助手。旧版读取可能要求关闭 Chrome。</div></div>
+        <div class="control"><select id="set-cookie-source"><option value="extension">Chrome 实时扩展（YouTube）</option><option value="browser">旧版数据库读取</option></select></div>
+      </div>
+      <div class="setting-row" style="display:block">
+        <div class="label">Chrome 实时授权设置</div>
+        <p class="desc">1. 点击“安装本机助手”（仅注册当前 Windows 用户）。2. 打开扩展文件夹，在 Chrome 的 chrome://extensions 中打开开发者模式，加载该文件夹。3. 在扩展内登录 YouTube 并点击“授权 / 重新授权连接”。4. 勾选上方 Cookie，选择 Chrome 实时扩展，关闭隐私模式并保存。</p>
+        <p class="desc">授权相当于允许软件使用 YouTube 登录凭证。每次任务按需获取，临时文件在任务结束时删除；撤销授权会停止使用实时授权的当前任务。</p>
+        <div class="control" style="flex-wrap:wrap;justify-content:flex-start">
+          <button class="btn-default btn-small" id="browser-auth-install">安装本机助手</button>
+          <button class="btn-default btn-small" id="browser-auth-folder">打开扩展文件夹</button>
+          <button class="btn-default btn-small" id="browser-auth-refresh">刷新连接状态</button>
+          <button class="btn-default btn-small" id="browser-auth-revoke">撤销实时授权</button>
+        </div>
+        <p id="browser-auth-status" class="desc" role="status">尚未检查连接</p>
       </div>
       <div class="setting-row">
         <div>

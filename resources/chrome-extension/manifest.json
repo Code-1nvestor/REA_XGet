@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "XGet YouTube 登录助手",
+  "version": "1.0.3",
+  "description": "经你授权，将 YouTube 登录状态按需交给本机 XGet。无需关闭 Chrome。",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkbM+WjeE6ocxueAsKu4Qro9kpaxvM4P5E9c036eA6sCaxkSvib8QxrFzRzB7hspHhECHM4cnLxrN6qJZPOmNw+aujm9k1i02vIvYHP+MxM8sZzmK4Kl9IodoBDn7wwjH+KRcXgs/ScTdzoSjggK4d54rDW1LVesCxrWGy0SmpuxoZrvfgjq8YhDJ6M2qW5R7t+0Qks6khGe5Dryo1TVRt3+j68p3ogyFIExQGkLecZtH6msyK4mlOCJWHCul1uuTrN7YNjvDISzUH6/IO+D5XemtPrh0s+vOOSXYIICV6vmvhuaMoNTNRHBrVcxyeEDPSaBUkL1mqRixpQz5yDsAFwIDAQAB",
+  "permissions": ["cookies", "nativeMessaging", "storage", "alarms"],
+  "optional_host_permissions": ["https://*.youtube.com/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "XGet YouTube 登录助手" }
+}
