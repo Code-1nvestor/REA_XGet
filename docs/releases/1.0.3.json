@@ -1,0 +1,47 @@
+{
+  "version": "1.0.3",
+  "status": "candidate-live-scenario-validated",
+  "date": "2026-10-29",
+  "sourceCommit": "07511d84a70438b563987f498225f6a4532215d6",
+  "branch": "codex/chrome-live-auth",
+  "installer": {
+    "path": "dist/1.0.3-handshake/XGetClone-Setup-1.0.3.exe",
+    "bytes": 177378229,
+    "sha256": "3a4e6aa4c4e81d8e566dcc811d35fe6a4ec088cb47f2464f3f274caf04973d70"
+  },
+  "asar": {
+    "path": "dist/1.0.3-handshake/win-unpacked/resources/app.asar",
+    "bytes": 209582,
+    "sha256": "8c92b2740092254914c65c0af13f68d14077ca57e051ac7ba746c540ec6015be"
+  },
+  "verification": {
+    "targetedTestsPassed": 55,
+    "isolatedUiPassed": true,
+    "toolchainManifestPassed": true,
+    "packagedSourceFilesMatched": 21,
+    "packagedExtensionMatched": true,
+    "realChromeOpenParseAndDownloadPassed": true,
+    "automaticReconnectAfterAppRestartPassed": true,
+    "expiredSessionGuidance": "simulated failure, protocol and UI tests passed; actual account expiry not induced",
+    "dailyInstallationUpgraded": false
+  },
+  "liveAcceptance": {
+    "directory": ".tmp_test/browser-auth-1.0.3-65ecDl",
+    "url": "https://www.youtube.com/watch?v=8qwNyRDl-UY",
+    "chromeProcessSamples": [16, 16, 16, 15, 15, 15],
+    "downloadStatuses": ["merging", "completed"],
+    "extensionDownloads": 1,
+    "browserDatabaseReads": 0,
+    "width": 3840,
+    "height": 2160,
+    "videoCodec": "av1",
+    "audioCodec": "aac",
+    "durationSeconds": 187.686893,
+    "bytes": 178614115,
+    "mediaSha256": "f398d174e06fac642a772ee01a511ce772b4f9e59299e8d285997f0c29e21e1d",
+    "fullDecodePassed": true,
+    "ordinaryConfigChanged": false,
+    "nativeHostRegisteredForTestProfile": true
+  },
+  "pushPerformed": false
+}
