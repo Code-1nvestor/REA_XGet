@@ -6,6 +6,13 @@ const { execFile } = require('child_process');
 
 const BROWSERS = new Set(['chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi']);
 const activeContexts = new Set();
+const INFO_FIELDS = ['id', 'title', 'duration', 'uploader', 'extractor_key', 'extractor'];
+const FORMAT_FIELDS = ['format_id', 'height', 'width', 'ext', 'vbr', 'tbr', 'acodec', 'vcodec', 'format_note', 'filesize'];
+// Project before crossing the process boundary: full info JSON can contain huge
+// subtitle/fragment tables and signed media URLs that the selection UI never uses.
+// yt-dlp's JSON conversion escapes text; a missing scalar becomes JSON null.
+const PARSE_OUTPUT_TEMPLATE = '{' + [...INFO_FIELDS, 'thumbnail'].map(key => `"${key}":%(${key}|null)j`).join(',')
+  + `,"formats":%(formats.:.{${[...FORMAT_FIELDS, 'has_drm'].join(',')}}|[])j}`;
 const ERRORS = {
   BROWSER_EXTENSION_UPDATE_REQUIRED: ['Chrome 登录助手版本需要更新', '请在 Chrome 的 chrome://extensions 中重新加载 XGet YouTube 登录助手，然后打开扩展重新连接。若仍提示版本不匹配，请加载当前版本软件设置中打开的扩展文件夹。Chrome 无需关闭。'],
   BROWSER_AUTH_REVOKED: ['实时浏览器授权已撤销', '本次操作已停止。需要继续时，请在 Chrome 扩展中重新授权，并确认软件已开启 Cookie 且关闭隐私模式。'],
@@ -30,6 +37,7 @@ const ERRORS = {
   NETWORK: ['无法连接视频网站', '请检查网络及代理设置。浏览器能播放不一定代表软件使用了相同代理。'],
   UNAVAILABLE: ['视频不可用或受访问限制', '请确认链接正确，且当前账户和地区有权访问该视频。'],
   OUTPUT_INVALID: ['解析器没有返回有效的视频信息', '请重试；若持续出现，请更新解析组件。'],
+  OUTPUT_TOO_LARGE: ['解析器返回的数据超过处理上限', '请更新软件后重试；若仍出现，请反馈错误编号 OUTPUT_TOO_LARGE 和软件版本，以便检查异常大的视频信息。'],
   START_FAILED: ['无法启动视频解析组件', '请检查安装目录权限，以及安全软件是否阻止了程序运行。'],
   UNKNOWN: ['视频处理失败', '请检查链接、网络和 Cookie 设置后重试；若仍失败，请提供此错误编号和软件版本。'],
 };
@@ -85,6 +93,7 @@ function commonArgs(config, tools, cookieFile) {
 function classifyError(error, stderr = '', config = {}) {
   if (usesExtension(config) && error?.name === 'AbortError') return failure('BROWSER_AUTH_REVOKED');
   if (ERRORS[error?.code] && /^(BROWSER_|SESSION_)/.test(error.code)) return failure(error.code);
+  if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return failure('OUTPUT_TOO_LARGE');
   // Only inspect raw text in memory. It can contain URLs, headers and local profile paths.
   const text = `${stderr}\n${error?.message || ''}`;
   if (usesExtension(config) && isSessionExpired(text)) return failure('SESSION_REAUTH_REQUIRED');
@@ -146,12 +155,12 @@ function cleanupAllContexts() {
 function publicInfo(info) {
   if (!info || typeof info !== 'object' || Array.isArray(info) || typeof info.title !== 'string') throw new Error('Invalid metadata');
   const pick = (obj, fields) => Object.fromEntries(fields.filter(key => ['string', 'number', 'boolean'].includes(typeof obj[key])).map(key => [key, obj[key]]));
-  const result = pick(info, ['id', 'title', 'duration', 'uploader', 'extractor_key', 'extractor']);
+  const result = pick(info, INFO_FIELDS);
   try {
     const url = new URL(info.thumbnail);
     if (['http:', 'https:'].includes(url.protocol)) result.thumbnail = url.href;
   } catch { /* Thumbnail is optional. */ }
-  result.formats = (Array.isArray(info.formats) ? info.formats : []).filter(f => f && typeof f === 'object' && !f.has_drm).map(f => pick(f, ['format_id', 'height', 'width', 'ext', 'vbr', 'tbr', 'acodec', 'vcodec', 'format_note', 'filesize']));
+  result.formats = (Array.isArray(info.formats) ? info.formats : []).filter(f => f && typeof f === 'object' && !f.has_drm).map(f => pick(f, FORMAT_FIELDS));
   return result;
 }
 
@@ -162,7 +171,7 @@ async function parse(url, config, tools, dependencies = {}) {
   try {
     context = (dependencies.createContext || createContext)();
     const cookieFile = usesExtension(config) ? await prepareCookies(context, url, config, dependencies.cookieProvider) : undefined;
-    const args = [...commonArgs(config, tools, cookieFile), '--skip-download', '--dump-json', '--no-playlist', '--socket-timeout', '20'];
+    const args = [...commonArgs(config, tools, cookieFile), '--skip-download', '--print', PARSE_OUTPUT_TEMPLATE, '--no-playlist', '--socket-timeout', '20'];
     args.push('--', url);
     const { error, stdout, stderr } = await new Promise(resolve => {
       (dependencies.execFile || execFile)(tools.ytDlp, args, {
@@ -181,4 +190,4 @@ async function parse(url, config, tools, dependencies = {}) {
   }
 }
 
-module.exports = { parse, validate, commonArgs, wantsCookies, usesExtension, prepareCookies, classifyError, isSessionExpired, createContext, cleanupAllContexts, publicInfo, failure };
+module.exports = { parse, validate, commonArgs, wantsCookies, usesExtension, prepareCookies, classifyError, isSessionExpired, createContext, cleanupAllContexts, publicInfo, failure, PARSE_OUTPUT_TEMPLATE };

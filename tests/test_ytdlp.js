@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const { execFile } = require('node:child_process');
 const ytdlp = require('../src/main/ytdlp');
 const tools = { ytDlp: 'C:\\Test Tools\\yt-dlp.exe', node: 'C:\\Test Tools\\node.exe', ffmpeg: 'C:\\Test Tools\\ffmpeg\\ffmpeg.exe' };
 const url = 'https://www.youtube.com/watch?v=example';
@@ -25,6 +26,8 @@ test('runtime paths with spaces and Cookie policy are passed as individual argum
   assert.equal(r.args[r.args.indexOf('--js-runtimes') + 1], 'node:' + tools.node);
   assert.equal(r.args[r.args.indexOf('--cookies-from-browser') + 1], 'chrome');
   for (const flag of ['--ignore-config', '--no-cache-dir', '--no-remote-components', '--skip-download']) assert.ok(r.args.includes(flag));
+  assert.equal(r.args.includes('--dump-json'), false);
+  assert.equal(r.args[r.args.indexOf('--print') + 1], ytdlp.PARSE_OUTPUT_TEMPLATE);
   assert.deepEqual(r.args.slice(-2), ['--', url]);
   assert.equal(r.cleaned, 1);
 });
@@ -99,4 +102,26 @@ test('explicit expired or rotated browser session takes priority over a later HT
     assert.equal(error.code, 'SESSION_REAUTH_REQUIRED'); assert.match(error.action, /保持 Chrome 打开/);
   }
   assert.equal(ytdlp.classifyError(new Error('HTTP Error 403'), '', cfg).code, 'NETWORK');
+});
+
+test('real child output overflow reports its own cause and cleans up without changing authorization', async () => {
+  let cleaned = 0, calls = 0;
+  const cfg = { useCookies: true, cookieBrowser: 'chrome', cookieSource: 'extension' };
+  const result = await ytdlp.parse(url, cfg, tools, {
+    exists: () => true,
+    createContext: () => ({ env: { ...process.env }, writeCookies: () => 'unused-synthetic-cookie-file', cleanup: () => cleaned++ }),
+    cookieProvider: async () => 'SYNTHETIC_SECRET',
+    execFile(executable, args, options, callback) {
+      calls++;
+      assert.equal(options.maxBuffer, 10 * 1024 * 1024, 'Keep a bounded output limit after projection');
+      // A real local child exceeds the production buffer. It cannot access a
+      // website or account, and no Cookie argument is forwarded to it.
+      return execFile(process.execPath, ['-e', 'process.stdout.write("SYNTHETIC_SECRET" + "x".repeat(10 * 1024 * 1024))'], options, callback);
+    },
+  });
+  assert.equal(result.code, 'OUTPUT_TOO_LARGE');
+  assert.doesNotMatch(result.action, /Cookie|登录|授权|关闭浏览器/);
+  assert.equal(JSON.stringify(result).includes('SYNTHETIC_SECRET'), false);
+  assert.equal(calls, 1);
+  assert.equal(cleaned, 1);
 });
