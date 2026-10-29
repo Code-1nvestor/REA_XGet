@@ -58,5 +58,32 @@
     "uninstallRegistryChanged": false,
     "uninstallRegistrationStillPointsTo": "E:/Program Files/XGet Clone 1.0.2"
   },
+  "installationMaintenance": {
+    "date": "2026-10-29",
+    "userAuthorizedOldVersionRemoval": true,
+    "oldDirectory": "E:/Program Files/XGet Clone 1.0.2",
+    "oldDirectoryRemoved": true,
+    "oldFilesVerified": 81,
+    "oldBytes": 600636539,
+    "backupDirectory": ".tmp_test/retire-1.0.2-20261029",
+    "backupArchiveBytes": 206444154,
+    "backupArchiveSha256": "7061b175ede14365e0ba06d738aa3cdec3abb5573afe207c2f0b706c8d9bc04e",
+    "backupExtractedAndAllFileHashesVerified": true,
+    "registeredVersion": "1.0.4",
+    "registeredDirectory": "E:/Program Files/XGet Clone",
+    "registry32And64ViewsVerified": true,
+    "uninstallerVersion": "1.0.4",
+    "uninstallerBytes": 170208,
+    "uninstallerSha256": "32e5f7582ff376394b60176f1c21d225125ce102cc79999b78002eb01de7c09d",
+    "uninstallerSource": "offline extraction from the verified 1.0.4 setup",
+    "installerCacheUpdatedToVerified104Setup": true,
+    "currentProgramHashesUnchanged": true,
+    "currentProcessesKeptRunning": true,
+    "configShortcutsAndNativeHostFilesUnchanged": true,
+    "nativeHostRegistrationUnchanged": true,
+    "installerOrUninstallerExecuted": false,
+    "applicationSourceChanged": false,
+    "networkTestsRepeated": false
+  },
   "pushPerformed": false
 }
