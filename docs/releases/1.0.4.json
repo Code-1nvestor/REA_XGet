@@ -1,0 +1,62 @@
+{
+  "version": "1.0.4",
+  "date": "2026-10-29",
+  "status": "parse-hotfix-verified-in-current-installation",
+  "sourceCommit": "1f2e1aa9ca7914eab54550d325efb16aeb2fe69f",
+  "branch": "codex/chrome-live-auth",
+  "installer": {
+    "path": "dist/1.0.4/XGetClone-Setup-1.0.4.exe",
+    "bytes": 177378728,
+    "sha256": "363c760251434f9eb658291e26e74ec925c8b9b79e00a3b97535c7d00475ed40",
+    "installerWizardExecuted": false
+  },
+  "asar": {
+    "path": "dist/1.0.4/win-unpacked/resources/app.asar",
+    "bytes": 210438,
+    "sha256": "e9111b64ab0b572285102e54f36f38291f3589f919dd48c0578fa2d5cf109c05"
+  },
+  "executable": {
+    "path": "dist/1.0.4/win-unpacked/XGet Clone.exe",
+    "bytes": 186328576,
+    "sha256": "5193c032c6c92dd43b592c7a836c519d551b6aa89032c0de390c626cd5c4600a"
+  },
+  "diagnosis": {
+    "installedVersion": "1.0.3",
+    "uiError": "UNKNOWN",
+    "underlyingCode": "ERR_CHILD_PROCESS_STDIO_MAXBUFFER",
+    "errorType": "RangeError",
+    "stdoutBytesAtFailure": 10485760,
+    "stderrBytesAtFailure": 0,
+    "extensionConnectedAndAuthorized": true,
+    "usedExtensionCookieFile": true,
+    "usedBrowserDatabase": false
+  },
+  "verification": {
+    "targetedTestsPassed": 59,
+    "isolatedUiPassed": true,
+    "toolchainManifestPassed": true,
+    "packagedSourceFilesMatched": 21,
+    "failingVideoParsePassed": true,
+    "failingVideoProjectedBytes": 41046,
+    "originalAcceptanceVideoParsePassed": true,
+    "originalVideoProjectedBytes": 7014,
+    "originalVideo2160pPreserved": true,
+    "normalInstalledUiParsePassedAfterUpdate": true,
+    "chromeProcessCountAfterNormalRestart": 17,
+    "debuggingDisabledAfterDiagnosis": true,
+    "newFullDownloadPerformed": false,
+    "cookiesOrRawResponsesPersistedInDiagnostics": false
+  },
+  "localUpdate": {
+    "directory": "E:/Program Files/XGet Clone",
+    "mode": "verified-two-file-update-with-backup",
+    "files": ["XGet Clone.exe", "resources/app.asar"],
+    "backup": ".tmp_test/installed-1.0.3-before-1.0.4",
+    "userConfigChanged": false,
+    "nativeHostRegistrationChanged": false,
+    "uninstallerInvoked": false,
+    "uninstallRegistryChanged": false,
+    "uninstallRegistrationStillPointsTo": "E:/Program Files/XGet Clone 1.0.2"
+  },
+  "pushPerformed": false
+}
