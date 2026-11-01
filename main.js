@@ -13,6 +13,7 @@ const cookieModule = require('./src/main/cookies');
 const ytdlp = require('./src/main/ytdlp');
 const formatSelection = require('./src/shared/format-selection');
 const { BrowserBridge } = require('./src/main/browser-bridge');
+const { attachEditMenu } = require('./src/main/edit-menu');
 // ---------- 转换器 / 浏览器嗅探模块 ----------
 const converterModule = require('./src/main/converter');
 const browserModule = require('./src/main/browser');
@@ -160,6 +161,7 @@ function createWindow() {
     },
   });
 
+  attachEditMenu(mainWindow, pathToFileURL(path.join(__dirname, 'src/renderer/index.html')).href);
   mainWindow.loadFile(path.join(__dirname, 'src', 'renderer', 'index.html'));
 
   if (isDev) {

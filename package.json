@@ -1,6 +1,6 @@
 {
   "name": "xget-clone",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Clean-room reimplementation of Aigosoft XGet (Video Converter Pro)",
   "main": "main.js",
   "scripts": {
@@ -28,7 +28,7 @@
     "appId": "com.xgetclone.app",
     "productName": "XGet Clone",
     "directories": {
-      "output": "dist/1.0.4"
+      "output": "dist/1.0.5"
     },
     "files": [
       "main.js",
