@@ -1,0 +1,65 @@
+{
+  "version": "1.0.5",
+  "date": "2026-11-01",
+  "status": "input-context-menu-installed-and-verified",
+  "sourceCommit": "eff0b4f81daccef722b096207e34b50400a49def",
+  "branch": "codex/chrome-live-auth",
+  "installer": {
+    "path": "dist/1.0.5/XGetClone-Setup-1.0.5.exe",
+    "bytes": 177379179,
+    "sha256": "5e390d02e44fe263a8dfcd77a32adeae6ab559c56cb6245e01c92ab3aeba711f",
+    "executed": true,
+    "mode": "silent-per-user-upgrade",
+    "finalExitCode": 0
+  },
+  "asar": {
+    "path": "dist/1.0.5/win-unpacked/resources/app.asar",
+    "bytes": 212073,
+    "sha256": "6d4863549fdb68c5589c929207b47f265f5c114347fe326ab8399f2f19156a0f"
+  },
+  "executable": {
+    "path": "dist/1.0.5/win-unpacked/XGet Clone.exe",
+    "bytes": 186328576,
+    "sha256": "24a8a0827d694d28b82f9139c51da6ea56b73c7615f333880332973558bff554"
+  },
+  "verification": {
+    "ipcTestsPassed": 12,
+    "isolatedParseUiPassed": true,
+    "nativeEditMenuBehaviorPassed": true,
+    "nativeMenuChecks": [
+      "real-input-context-menu-event",
+      "seven-chinese-labels",
+      "empty-and-selected-edit-flags",
+      "select-all-delete-undo-redo",
+      "local-main-frame-editable-only"
+    ],
+    "clipboardContentsReadByTest": false,
+    "copyPasteEndToEndPerformed": false,
+    "toolchainManifestPassed": true,
+    "packagedSourceFilesMatched": 22,
+    "installedMenuObservedWithComputerUse": true,
+    "installedEmptyInputAvailabilityVerified": true,
+    "newOnlineParseOrDownloadPerformed": false
+  },
+  "installation": {
+    "directory": "E:/Program Files/XGet Clone",
+    "previousVersion": "1.0.4",
+    "backupDirectory": ".tmp_test/installed-1.0.4-before-1.0.5",
+    "backedUpFiles": 86,
+    "allBackupFileHashesVerified": true,
+    "installedBuildFilesMatched": 86,
+    "registeredVersion": "1.0.5",
+    "desktopAndStartMenuTargetsVerified": true,
+    "configHashUnchangedAfterUpgrade": true,
+    "nativeHostFileAndRegistrationUnchanged": true,
+    "uninstallerBytes": 170170,
+    "uninstallerSha256": "11cad5df0d08b0797041dc446c6fc85fd2fd36c5a565859582a1aa5336bf2640",
+    "installerCacheMatches105Setup": true,
+    "normalStartupPassed": true,
+    "firstAttemptPathTruncatedByStdUtils": "E:/Program",
+    "pathCorrectedWithQuotedDArgument": true,
+    "accidentalDirectoryRemovedAfterVerifiedEmpty": true,
+    "old102DirectoryPresent": false
+  },
+  "pushPerformed": false
+}
