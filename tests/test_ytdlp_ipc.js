@@ -79,6 +79,18 @@ test('extension authorization failure or untrusted window cannot start downloade
   assert.equal((await h.handlers['browserAuth:install']({})).success, false);
 });
 
+test('saving an ordinary setting preserves authorization; disabling browser cookies revokes it', () => {
+  const h = harness(false, { extension: true });
+  let revocations = 0;
+  h.bridge.revoke = () => { revocations++; h.bridge.authorized = false; };
+  // Exercise the actual config handler while keeping filesystem writes out of this IPC test.
+  vm.runInContext('saveConfig = () => {}; ensureDataDir = () => {};', h.context);
+  h.handlers['config:set'](h.event, { downloadDir: 'C:\\isolated-test-output' });
+  assert.equal(revocations, 0); assert.equal(h.bridge.authorized, true);
+  h.handlers['config:set'](h.event, { useCookies: false });
+  assert.equal(revocations, 1); assert.equal(h.bridge.authorized, false);
+});
+
 test('revocation stops active extension download and reports cancellation clearly', async () => {
   const h = harness(false, { extension: true });
   const pending = h.handlers['download:start'](h.event, { url: 'https://youtube.com/watch?v=test' });

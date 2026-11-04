@@ -2,46 +2,80 @@
 const HOST = 'com.xgetclone.browser_auth';
 const ORIGINS = ['https://*.youtube.com/*'];
 const PROTOCOL = 2;
-const CONNECTION_ERROR = '尚未连接软件。请打开 XGet，并在设置中安装本机助手，再点击授权连接。';
+const CONNECTION_ERROR = '与软件的连接已断开。请保持 XGet 打开，登录助手会自动尝试恢复连接。';
 const UPDATE_ERROR = '扩展与本机助手版本不匹配。请在当前 XGet 重新安装本机助手，并在 chrome://extensions 重新加载新版登录助手。';
 let current = null;
 let generation = 0;
 let lastError = '';
+let intentRevision = 0;
+let manualRevision = null;
+let retryTimer = null;
+let retryAttempt = 0;
+let retryBlocked = false;
+let reconnectFlight = null;
+let consentWrites = Promise.resolve();
+
+function clearRetry() {
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  retryTimer = null;
+}
+function resetRecovery() { clearRetry(); retryAttempt = 0; }
+function saveConsent(patch, revision) {
+  // Serialize writes so a slow earlier grant cannot overwrite a later revocation.
+  const write = consentWrites.then(async () => {
+    if (revision !== intentRevision) return false;
+    await chrome.storage.local.set(patch);
+    return revision === intentRevision;
+  });
+  consentWrites = write.catch(() => {});
+  return write;
+}
+function scheduleReconnect() {
+  if (retryBlocked || manualRevision !== null || retryTimer !== null) return;
+  const delay = Math.min(1000 * 2 ** retryAttempt, 30000);
+  retryAttempt = Math.min(retryAttempt + 1, 5);
+  retryTimer = setTimeout(() => { retryTimer = null; void reconnect(); }, delay);
+}
 
 function isCurrent(connection) { return current === connection && !connection.closed; }
-function closeConnection(connection, reason = CONNECTION_ERROR) {
+function closeConnection(connection, reason = CONNECTION_ERROR, retry = true) {
   if (!connection || connection.closed) return;
   connection.closed = true;
   connection.connected = false;
   connection.authorized = false;
   connection.rejectConnect?.(new Error(reason));
   connection.pendingAuth?.reject(new Error(reason));
-  if (current === connection) { current = null; generation++; lastError = reason; }
+  const wasCurrent = current === connection;
+  if (wasCurrent) { current = null; generation++; lastError = reason; }
   try { connection.port.disconnect(); } catch { /* Already disconnected. */ }
+  if (wasCurrent && retry) scheduleReconnect();
 }
-async function markUnauthorized(reason, removePermission = false) {
+async function markUnauthorized(reason, removePermission = false, notifyApp = false) {
+  const revision = ++intentRevision;
   generation++;
+  retryBlocked = true;
+  resetRecovery();
   lastError = reason;
-  if (current) {
-    current.authorized = false;
-    current.pendingAuth?.reject(new Error(reason));
-  }
+  // Revocation must still take effect when the transport already failed.
+  if (notifyApp) { try { current?.port.postMessage({ type: 'revoked' }); } catch { /* Local revocation continues. */ } }
+  closeConnection(current, reason, false);
   // This stored flag is permission to reconnect, never proof of a live app connection.
-  await chrome.storage.local.set({ authorized: false, needsReauth: !removePermission });
+  await saveConsent({ authorized: false, needsReauth: !removePermission }, revision);
+  if (revision !== intentRevision) return;
   await chrome.action.setBadgeText({ text: removePermission ? '' : '!' });
   await chrome.action.setBadgeBackgroundColor({ color: '#b42318' });
-  if (removePermission) await chrome.permissions.remove({ origins: ORIGINS });
+  if (removePermission && revision === intentRevision) await chrome.permissions.remove({ origins: ORIGINS });
 }
-function connect(fresh = false) {
-  if (fresh) closeConnection(current, '正在重新连接当前软件…');
+function connect(fresh = false, explicitRevision = null) {
+  if (fresh) closeConnection(current, '正在重新连接当前软件…', false);
   if (current) return current.ready;
   let nativePort;
   try { nativePort = chrome.runtime.connectNative(HOST); }
   catch { lastError = CONNECTION_ERROR; throw new Error(CONNECTION_ERROR); }
-  const connection = { port: nativePort, connected: false, authorized: false, closed: false, pendingAuth: null };
+  const connection = { port: nativePort, connected: false, authorized: false, closed: false, pendingAuth: null, explicitRevision };
   current = connection;
   connection.ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => closeConnection(connection, '连接超时。请打开 XGet 并重新安装本机助手，然后重新连接。'), 6000);
+    const timer = setTimeout(() => closeConnection(connection, '连接超时，暂未恢复。请确认 XGet 已打开，登录助手会继续尝试。'), 6000);
     let settled = false;
     connection.resolveConnect = () => { if (!settled) { settled = true; clearTimeout(timer); resolve(connection); } };
     connection.rejectConnect = error => { if (!settled) { settled = true; clearTimeout(timer); reject(error); } };
@@ -66,8 +100,8 @@ function authorize(connection) {
   let finish;
   const promise = new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      finish(new Error('软件没有确认授权。请在当前 XGet 安装本机助手，再重新连接。'));
-      closeConnection(connection, '软件没有确认授权。请在当前 XGet 安装本机助手，再重新连接。');
+      finish(new Error('软件没有确认授权，登录助手会尝试重新连接。'));
+      closeConnection(connection, '软件没有确认授权，登录助手会尝试重新连接。');
     }, 6000);
     finish = error => {
       if (connection.pendingAuth?.requestId !== requestId) return;
@@ -83,24 +117,34 @@ function authorize(connection) {
 async function receive(connection, message) {
   if (message.type === 'connected') {
     if (connection.connected || message.protocol !== PROTOCOL || !/^[a-f0-9]{32}$/.test(message.connectionId || '') || !/^[a-f0-9]{8}$/.test(message.instanceId || '')) {
-      closeConnection(connection, UPDATE_ERROR); return;
+      retryBlocked = true; clearRetry(); closeConnection(connection, UPDATE_ERROR, false); return;
     }
     connection.connected = true;
     connection.connectionId = message.connectionId;
     connection.instanceId = message.instanceId;
-    if (message.needsReauth) await markUnauthorized('登录状态已失效或网站要求验证。请在 YouTube 登录并确认能播放，再点击重新授权。');
+    if (message.needsReauth) {
+      const reason = '登录状态已失效或网站要求验证。请在 YouTube 登录并确认能播放，再点击重新授权。';
+      if (connection.explicitRevision === intentRevision && manualRevision === intentRevision) {
+        // This greeting answers a new, explicit user request. That request may reauthorize.
+        await saveConsent({ authorized: false, needsReauth: true }, intentRevision);
+        if (isCurrent(connection) && connection.explicitRevision === intentRevision) lastError = reason;
+      } else {
+        await markUnauthorized(reason);
+        return;
+      }
+    }
     if (isCurrent(connection)) { lastError = message.needsReauth ? lastError : ''; connection.resolveConnect(); }
     return;
   }
   // Older helpers use reauth-required as their first greeting.
-  if (!connection.connected) { closeConnection(connection, UPDATE_ERROR); return; }
+  if (!connection.connected) { retryBlocked = true; clearRetry(); closeConnection(connection, UPDATE_ERROR, false); return; }
   if (message.type === 'authorization-confirmed') {
     const pending = connection.pendingAuth;
     if (!pending || message.protocol !== PROTOCOL || message.connectionId !== connection.connectionId || message.requestId !== pending.requestId) return;
-    connection.authorized = true; lastError = '';
+    connection.authorized = true; lastError = ''; resetRecovery();
     pending.resolve();
   } else if (message.type === 'protocol-error') {
-    closeConnection(connection, UPDATE_ERROR);
+    retryBlocked = true; clearRetry(); closeConnection(connection, UPDATE_ERROR, false);
   } else if (message.type === 'reauth-required') {
     await markUnauthorized('登录状态已失效或网站要求验证。请在 YouTube 登录并确认能播放，再点击重新授权。');
   } else if (message.type === 'revoked') {
@@ -124,45 +168,78 @@ async function receive(connection, message) {
   }
 }
 async function status() {
+  await consentWrites;
   const saved = await chrome.storage.local.get(['authorized', 'needsReauth']);
-  return { authorized: !!current?.authorized, connected: !!current?.connected, authorizationGranted: !!saved.authorized, needsReauth: !!saved.needsReauth, instanceId: current?.instanceId || '', error: lastError };
+  return { authorized: !!current?.authorized, connected: !!current?.connected, authorizationGranted: !!saved.authorized, needsReauth: !!saved.needsReauth, reconnecting: !retryBlocked && (retryTimer !== null || reconnectFlight !== null || manualRevision !== null), instanceId: current?.instanceId || '', error: lastError };
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || sender.url !== chrome.runtime.getURL('popup.html')) return false;
   (async () => {
     if (message.type === 'authorize') {
-      if (!await chrome.permissions.contains({ origins: ORIGINS })) return { error: '需要允许访问 YouTube 才能授权。' };
-      // The button explicitly reconnects to the registry's current native host, even if an old port lives.
-      const connection = await connect(true);
-      generation++;
-      await chrome.storage.local.set({ authorized: true, needsReauth: false });
-      await authorize(connection);
-      await chrome.action.setBadgeText({ text: '' });
+      const revision = ++intentRevision;
+      manualRevision = revision; retryBlocked = false; resetRecovery();
+      try {
+        if (!await chrome.permissions.contains({ origins: ORIGINS })) return { error: '需要允许访问 YouTube 才能授权。' };
+        if (revision !== intentRevision) return status();
+        // Explicit reconnect always replaces the old host, including an automatic attempt.
+        const connection = await connect(true, revision);
+        if (revision !== intentRevision || !isCurrent(connection)) return status();
+        generation++;
+        if (!await saveConsent({ authorized: true, needsReauth: false }, revision)) return status();
+        const permitted = await chrome.permissions.contains({ origins: ORIGINS });
+        if (revision !== intentRevision || !isCurrent(connection)) return status();
+        if (!permitted) { await markUnauthorized('授权已撤销。', true); return status(); }
+        await authorize(connection);
+        if (revision === intentRevision && isCurrent(connection)) await chrome.action.setBadgeText({ text: '' });
+      } finally {
+        if (manualRevision === revision) {
+          manualRevision = null;
+          if (!current && revision === intentRevision) scheduleReconnect();
+        }
+      }
     } else if (message.type === 'revoke') {
-      current?.port.postMessage({ type: 'revoked' });
-      await markUnauthorized('授权已撤销。', true);
+      await markUnauthorized('授权已撤销。', true, true);
     }
     return status();
-  })().then(respond, async () => respond({ ...await status(), error: lastError || '连接失败，请先打开 XGet 并安装本机助手。' }));
+  })().then(respond, async () => respond({ ...await status(), error: lastError || '暂时无法连接，请确认 XGet 已打开。首次使用时需安装本机助手。' }));
   return true;
 });
 chrome.permissions.onRemoved.addListener(permissions => {
   if (permissions.origins?.some(origin => ORIGINS.includes(origin))) {
-    current?.port.postMessage({ type: 'revoked' });
-    if (current) { current.authorized = false; current.pendingAuth?.reject(new Error('授权已撤销')); }
-    void chrome.storage.local.set({ authorized: false }); generation++;
+    void markUnauthorized('授权已撤销。', true, true);
   }
 });
-async function reconnect() {
-  const saved = await chrome.storage.local.get('authorized');
-  if (!saved.authorized || !await chrome.permissions.contains({ origins: ORIGINS })) return;
-  try {
-    const connection = await connect();
-    const latest = await chrome.storage.local.get('authorized');
-    if (latest.authorized) await authorize(connection);
-  } catch { /* Next startup/alarm retries; saved permission survives transport failures. */ }
+function reconnect() {
+  if (retryBlocked || manualRevision !== null) return Promise.resolve();
+  if (reconnectFlight) return reconnectFlight;
+  clearRetry();
+  const revision = intentRevision;
+  const operation = (async () => {
+    try {
+      await consentWrites;
+      const saved = await chrome.storage.local.get('authorized');
+      const permitted = await chrome.permissions.contains({ origins: ORIGINS });
+      if (revision !== intentRevision || !saved.authorized || !permitted) { if (revision === intentRevision) resetRecovery(); return; }
+      const connection = await connect();
+      await consentWrites;
+      const latest = await chrome.storage.local.get('authorized');
+      const stillPermitted = await chrome.permissions.contains({ origins: ORIGINS });
+      if (revision !== intentRevision || !isCurrent(connection) || !latest.authorized || !stillPermitted) return;
+      await authorize(connection);
+    } catch {
+      if (revision === intentRevision) scheduleReconnect();
+    }
+  })();
+  reconnectFlight = operation;
+  void operation.finally(() => { if (reconnectFlight === operation) reconnectFlight = null; });
+  return operation;
 }
-chrome.runtime.onStartup.addListener(reconnect);
+async function ensureReconnectAlarm() {
+  try {
+    if (!await chrome.alarms.get('reconnect')) await chrome.alarms.create('reconnect', { periodInMinutes: 1 });
+  } catch { /* Transport retry also uses a timer; no raw browser diagnostics are persisted. */ }
+}
+chrome.runtime.onStartup.addListener(() => { void ensureReconnectAlarm(); void reconnect(); });
 chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name === 'reconnect') void reconnect(); });
-chrome.alarms.create('reconnect', { periodInMinutes: 1 });
+void ensureReconnectAlarm();
 void reconnect();

@@ -109,12 +109,16 @@ test('real native host and named pipe: origin guard, authorization, fresh reques
   const outsider = net.connect(bridge.pipe); outsider.on('error', () => {});
   await once(outsider, 'connect'); outsider.write(encode({ type: 'hello', token: 'wrong', origin: ORIGIN })); await once(outsider, 'close');
   assert.equal(bridge.status().connected, false);
-  const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${wrapper}" "${ORIGIN}""`], { windowsHide: true, windowsVerbatimArguments: true }); children.push(child);
+  const launchHost = () => {
+    const result = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `""${wrapper}" "${ORIGIN}""`], { windowsHide: true, windowsVerbatimArguments: true });
+    children.push(result); return result;
+  };
+  let child = launchHost();
   let mode = 'reply', requests = 0;
   let connectionId;
   let connectedResolve; const connected = new Promise(resolve => { connectedResolve = resolve; });
   let acknowledged = 0;
-  child.stdout.on('data', decoder(message => {
+  const attachHost = child => child.stdout.on('data', decoder(message => {
     if (message.type === 'connected') {
       assert.equal(message.protocol, 2); assert.equal(message.instanceId, bridge.status().instanceId);
       connectionId = message.connectionId;
@@ -134,6 +138,7 @@ test('real native host and named pipe: origin guard, authorization, fresh reques
       if (mode === 'fail') child.stdin.write(encode({ type: 'cookies', id: message.id, error: 'REAUTH_REQUIRED' }));
     }
   }, () => assert.fail('host emitted invalid data')));
+  attachHost(child);
   await connected;
   for (let i = 0; !bridge.authorized && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.match(await bridge.requestCookies(url), /version-1/);
@@ -142,7 +147,8 @@ test('real native host and named pipe: origin guard, authorization, fresh reques
   mode = 'fail'; await assert.rejects(bridge.requestCookies(url), { code: 'SESSION_REAUTH_REQUIRED' });
   assert.equal(bridge.status().needsReauth, true);
   await assert.rejects(bridge.requestCookies(url), { code: 'SESSION_REAUTH_REQUIRED' });
-  child.stdin.write(encode({ type: 'authorized', protocol: 2, connectionId, requestId: 'test-request' }));
+  child.stdin.end();
+  child = launchHost(); attachHost(child); // Explicit reauthorization replaces the invalidated connection.
   for (let i = 0; !bridge.authorized && i < 100; i++) await new Promise(resolve => setTimeout(resolve, 5));
   mode = 'silent'; await assert.rejects(bridge.requestCookies(url), { code: 'BROWSER_EXTENSION_TIMEOUT' });
   const pending = bridge.requestCookies(url);

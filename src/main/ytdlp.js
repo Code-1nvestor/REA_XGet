@@ -16,8 +16,8 @@ const PARSE_OUTPUT_TEMPLATE = '{' + [...INFO_FIELDS, 'thumbnail'].map(key => `"$
 const ERRORS = {
   BROWSER_EXTENSION_UPDATE_REQUIRED: ['Chrome 登录助手版本需要更新', '请在 Chrome 的 chrome://extensions 中重新加载 XGet YouTube 登录助手，然后打开扩展重新连接。若仍提示版本不匹配，请加载当前版本软件设置中打开的扩展文件夹。Chrome 无需关闭。'],
   BROWSER_AUTH_REVOKED: ['实时浏览器授权已撤销', '本次操作已停止。需要继续时，请在 Chrome 扩展中重新授权，并确认软件已开启 Cookie 且关闭隐私模式。'],
-  BROWSER_EXTENSION_REQUIRED: ['Chrome 登录助手未连接', '请保持 Chrome 和 XGet 打开，在设置中安装本机助手、加载扩展，再点击扩展中的“授权 / 重新授权连接”。'],
-  BROWSER_EXTENSION_TIMEOUT: ['Chrome 登录助手没有及时响应', '请保持 Chrome 打开，点击扩展中的“授权 / 重新授权连接”，再返回软件重试。'],
+  BROWSER_EXTENSION_REQUIRED: ['Chrome 登录助手暂未连接', '请保持 Chrome 和 XGet 打开，已授权的助手会自动尝试恢复，请稍后重试。若持续未连接，打开扩展点击“授权 / 重新授权连接”；首次使用才需要先安装本机助手并加载扩展。'],
+  BROWSER_EXTENSION_TIMEOUT: ['Chrome 登录助手没有及时响应', '请保持 Chrome 和 XGet 打开后重试。若持续没有响应，打开扩展点击“授权 / 重新授权连接”，无需反复安装本机助手。'],
   BROWSER_SITE_UNSUPPORTED: ['实时 Chrome 授权目前仅支持 YouTube', '其他网站请在设置中明确选择旧版数据库读取方式，或关闭 Cookie 后重试。'],
   BROWSER_AUTH_INVALID: ['浏览器返回的登录数据无法使用', '软件已停止本次请求。请更新登录助手扩展并重新授权；不要手动修改 Cookie。'],
   BROWSER_SETUP_FAILED: ['本机助手安装失败', '请确认完整安装包已安装且当前用户目录可写，再在设置中重试安装本机助手。'],

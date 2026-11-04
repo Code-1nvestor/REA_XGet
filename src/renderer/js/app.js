@@ -204,7 +204,8 @@
       $('#browser-auth-status').textContent = status.protocolMismatch ? '扩展版本不匹配：请在 chrome://extensions 重新加载当前版本的 XGet 登录助手，然后重新连接。Chrome 无需关闭。'
         : status.needsReauth ? '需要重新授权：保持 Chrome 打开，登录 YouTube 并确认能播放，然后在扩展中重新授权。'
         : status.authorized && status.connected ? '已连接且已授权。开启 Cookie 并保存设置后，可保持 Chrome 打开进行解析和下载。'
-        : status.connected ? '扩展已连接，尚未授权。请点击扩展中的授权按钮。' : '扩展未连接。请按上方步骤完成一次性安装并授权。';
+        : status.recovering ? '正在等待登录助手恢复连接，请保持 Chrome 和软件打开。'
+        : status.connected ? '扩展已连接，正在等待授权确认；首次使用请点击扩展中的授权按钮。' : '扩展暂未连接。已授权的助手会自动尝试恢复；持续未连接时，请打开扩展重新连接。首次使用请完成上方一次性设置。';
       if (/^[a-f0-9]{8}$/.test(status.instanceId || '')) $('#browser-auth-status').textContent += ' 当前窗口编号：' + status.instanceId + '（应与扩展显示一致）。';
     } catch { $('#browser-auth-status').textContent = '暂时无法检查连接，请重新打开设置。'; }
   }
