@@ -1,0 +1,50 @@
+{
+  "version": "1.0.6",
+  "date": "2026-11-04",
+  "status": "candidate-offline-validated-not-installed",
+  "sourceCommit": "02db09301e54df20c0a8c101351e0f4286a3067e",
+  "branch": "codex/chrome-live-auth",
+  "installer": {
+    "path": "dist/1.0.6/XGetClone-Setup-1.0.6.exe",
+    "bytes": 177381560,
+    "sha256": "51e45d90e9fc96976dfbaac69f29a265dbc13b2978c79e03514d25063be16f2f",
+    "executed": false
+  },
+  "asar": {
+    "path": "dist/1.0.6/win-unpacked/resources/app.asar",
+    "bytes": 218243,
+    "sha256": "9d35938d0586e68c64e2d6a0892e1ef78c93583020f37c8083a466be33eca640"
+  },
+  "executable": {
+    "path": "dist/1.0.6/win-unpacked/XGet Clone.exe",
+    "bytes": 186328576,
+    "sha256": "a5dc28c2cd4807d4d1e730dea4381693a24dc296726b4a9bd43b1314184f51c2"
+  },
+  "verification": {
+    "targetedTestsPassed": 82,
+    "browserAuthRecoveryIpcTestsPassed": 50,
+    "parseFormatEngineTestsPassed": 32,
+    "isolatedParseUiPassed": true,
+    "realNativeTransportWithSyntheticChromeApiPassed": true,
+    "oldBackgroundFailsAutomaticRecoveryControl": true,
+    "toolchainManifestPassed": true,
+    "packagedSourceFilesMatched": 23,
+    "packagedExtensionFilesMatched": 5,
+    "newOnlineChromeParseOrDownloadPerformed": false,
+    "normalInstalledApplicationChanged": false,
+    "nativeHostRegistrationChanged": false,
+    "currentChromeExtensionChanged": false
+  },
+  "limits": [
+    "The first disconnect seen on 2026-11-03 has no historical reason log and remains unattributed.",
+    "Integration tests use real helper processes and Windows pipes but synthetic Chrome APIs and cookies; retry timers are accelerated.",
+    "1.0.6 requires later real Chrome validation; the installed daily app remains 1.0.5.",
+    "A cookie request interrupted after transmission still fails explicitly; running downloads are not automatically restarted."
+  ],
+  "build": {
+    "electronVersion": "32.3.3",
+    "electronDist": "node_modules/electron/dist",
+    "cachedBuilderTools": true,
+    "newDependenciesInstalled": false
+  }
+}
