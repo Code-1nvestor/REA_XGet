@@ -14,6 +14,7 @@ const ytdlp = require('./src/main/ytdlp');
 const formatSelection = require('./src/shared/format-selection');
 const { BrowserBridge } = require('./src/main/browser-bridge');
 const { attachEditMenu } = require('./src/main/edit-menu');
+const { createOperationLog, diagnosticReason } = require('./src/main/operation-log');
 // ---------- 转换器 / 浏览器嗅探模块 ----------
 const converterModule = require('./src/main/converter');
 const browserModule = require('./src/main/browser');
@@ -72,6 +73,7 @@ const DEFAULT_CONFIG = {
 let mainWindow = null;
 let config = { ...DEFAULT_CONFIG };
 let browserBridge = null;
+let operationLog = () => {};
 const browserParses = new Set();
 function revokeBrowserJobs() {
   for (const controller of browserParses) controller.abort();
@@ -231,7 +233,10 @@ ipcMain.handle('ytdlp:parse', async (event, url) => {
   try {
     const result = await ytdlp.parse(url, jobConfig, TOOLS, { cookieProvider: browserCookieProvider, signal: controller?.signal });
     if (result.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
-    if (!result.success) toolsModule.log('warn', '解析失败: ' + result.code);
+    if (!result.success) {
+      toolsModule.log('warn', '解析失败: ' + result.code);
+      operationLog('parse', result.code);
+    }
     return result;
   } finally { if (controller) browserParses.delete(controller); }
 });
@@ -295,6 +300,7 @@ ipcMain.handle('download:start', async (event, opts) => {
     } catch (error) {
       try { preparedContext?.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
       const result = ytdlp.classifyError(error, '', jobConfig);
+      operationLog('download', result.code, diagnosticReason(error, ''));
       if (result.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
       return result;
     }
@@ -351,10 +357,8 @@ ipcMain.handle('download:start', async (event, opts) => {
         args.push('--embed-thumbnail');
       }
 
-      // 播放列表
-      if (playlistIndex) {
-        args.push('--yes-playlist');
-      }
+      // Match parsing's single-video scope unless the user explicitly selected a playlist.
+      args.push(playlistIndex ? '--yes-playlist' : '--no-playlist');
 
       // 速度限制
       if (config.speedLimit !== 'unlimited') {
@@ -380,6 +384,7 @@ ipcMain.handle('download:start', async (event, opts) => {
       resolve(ytdlp.classifyError(error, '', jobConfig));
     });
     toolsModule.log('info', '开始下载: ' + taskId);
+    operationLog('download', 'STARTED');
 
     // 进度解析（yt-dlp 输出 [download] xx.x% ...）
     proc.stdout.on('data', (data) => {
@@ -420,6 +425,7 @@ ipcMain.handle('download:start', async (event, opts) => {
       if (!task) return;
       const error = task.authRevoked ? ytdlp.failure('BROWSER_AUTH_REVOKED') : code === 0 ? null
         : task.sessionExpired && ytdlp.usesExtension(jobConfig) ? ytdlp.failure('SESSION_REAUTH_REQUIRED') : ytdlp.classifyError(task.startError, task.stderrBuf, jobConfig);
+      operationLog('download', error?.code || 'COMPLETED', task.sessionExpired ? 'SESSION_EXPIRED' : error ? diagnosticReason(task.startError, task.stderrBuf) : 'NONE', code);
       if (error?.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
       task.stderrBuf = '';
       task.status = !error ? 'completed' : 'failed';
@@ -825,6 +831,7 @@ if (ownsAppInstance) app.whenReady().then(async () => {
   ensureDataDir();
   loadConfig();
   ensureDataDir(); // loadConfig 后再次确保目录存在
+  operationLog = createOperationLog(APP_DATA_DIR);
   browserBridge = new BrowserBridge({ directory: path.join(APP_DATA_DIR, 'browser-bridge'), nodePath: TOOLS.node, sourceRoot: path.join(__dirname, 'src'), onRevoke: revokeBrowserJobs });
   try { await browserBridge.start(); } catch { toolsModule.log('warn', 'BROWSER_BRIDGE_START_FAILED'); }
 

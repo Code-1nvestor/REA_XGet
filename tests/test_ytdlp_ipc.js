@@ -9,7 +9,7 @@ const ytdlp = require('../src/main/ytdlp');
 const formats = require('../src/shared/format-selection');
 
 function harness(packaged = false, { missingFfmpeg = false, extension = false, authError = null } = {}) {
-  const handlers = {}, processes = [], events = [], logs = [];
+  const handlers = {}, processes = [], events = [], logs = [], operationRecords = [];
   let cleaned = 0, captured;
   const context = vm.createContext({
     console, AbortController, __dirname: path.resolve(__dirname, '..'),
@@ -36,12 +36,15 @@ function harness(packaged = false, { missingFfmpeg = false, extension = false, a
       };
       if (name === './src/main/license') return { canDownload: () => ({ allowed: true }), getLevel: () => 'pro', LEVELS: { FREE: 'free' } };
       if (name === './src/main/tools') return { log: (...args) => logs.push(args) };
+      if (name === './src/main/operation-log') return require('../src/main/operation-log');
       if (name.startsWith('./src/main/')) return {};
       return require(name);
     },
     send: (channel, data) => events.push({ channel, data }),
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'), context);
+  context.recordOperation = (...args) => operationRecords.push(args);
+  vm.runInContext('operationLog = recordOperation;', context);
   vm.runInContext("config.useCookies = true; config.cookieSource = 'browser'; config.downloadDir = 'C:\\test-downloads'; mainWindow = { webContents: { send } };", context);
   const frame = { url: require('url').pathToFileURL(path.resolve(__dirname, '../src/renderer/index.html')).href };
   const sender = { mainFrame: frame, send: context.send };
@@ -49,7 +52,7 @@ function harness(packaged = false, { missingFfmpeg = false, extension = false, a
   const bridge = { authorized: true, calls: 0, invalidations: 0, requestCookies: async () => { bridge.calls++; if (authError) throw Object.assign(new Error(authError), { code: authError }); return 'test-only'; }, invalidate: () => { bridge.invalidations++; bridge.authorized = false; } };
   context.testBridge = bridge;
   if (extension) vm.runInContext("config.cookieSource = 'extension'; mainWindow = { webContents: testSender }; browserBridge = testBridge;", context);
-  return { handlers, processes, events, logs, bridge, event: { sender, senderFrame: frame }, context, get cleaned() { return cleaned; }, get captured() { return captured; } };
+  return { handlers, processes, events, logs, operationRecords, bridge, event: { sender, senderFrame: frame }, context, get cleaned() { return cleaned; }, get captured() { return captured; } };
 }
 
 test('Chrome extension download obtains fresh state and reports website rejection as reauthorization', async () => {
@@ -146,6 +149,17 @@ test('download keeps Cookie failure, uses bundled JS/FFmpeg, and cleans up witho
   assert.equal(JSON.stringify([h.events, h.logs]).includes('SECRET'), false);
 });
 
+test('download records a fixed HTTP cause without keeping raw stderr in diagnostic records', async () => {
+  const h = harness();
+  const pending = h.handlers['download:start']({}, { url: 'https://example.com/video', format: 'best' });
+  const child = h.processes[0].child;
+  child.emit('spawn'); await pending;
+  child.stderr.emit('data', Buffer.from('HTTP Error 403: Forbidden https://example.com/?token=SECRET'));
+  child.emit('close', 1);
+  assert.deepEqual(h.operationRecords.at(-1), ['download', 'NETWORK', 'HTTP_403', 1]);
+  assert.equal(JSON.stringify(h.operationRecords).includes('SECRET'), false);
+});
+
 test('spawn error returns failure instead of leaving an unhandled error or successful start', async () => {
   const h = harness();
   const pending = h.handlers['download:start']({}, { url: 'https://example.com/video' });
@@ -171,6 +185,40 @@ test('legacy 4K preset requests exact-height video plus audio, with compatible m
   child.emit('close', 0);
   assert.equal(h.events.some(e => e.data.status === 'merging'), true);
   assert.equal(h.events.some(e => e.data.status === 'completed'), true);
+});
+
+test('ordinary downloads keep the single-video policy used by parsing links with a playlist parameter', async () => {
+  const url = 'https://www.youtube.com/watch?v=test-video&list=test-playlist&index=3';
+  let parseArgs;
+  const parsed = await ytdlp.parse(url, { useCookies: false }, { ytDlp: 'test-engine', node: 'test-node', ffmpeg: 'test-ffmpeg' }, {
+    exists: () => true,
+    createContext: () => ({ env: {}, cleanup() {} }),
+    execFile: (exe, args, options, callback) => { parseArgs = args; callback(null, '{"title":"Test video"}', ''); },
+  });
+  assert.equal(parsed.success, true);
+  assert.equal(parseArgs.includes('--no-playlist'), true);
+  assert.deepEqual(parseArgs.slice(-2), ['--', url]);
+
+  const h = harness();
+  const pending = h.handlers['download:start']({}, { url, format: formats.selectorForHeight(2160) });
+  const { child, args } = h.processes[0];
+  child.emit('spawn'); assert.equal((await pending).success, true); child.emit('close', 0);
+  assert.equal(args.includes('--no-playlist'), true);
+  assert.equal(args.includes('--yes-playlist'), false);
+  assert.deepEqual(Array.from(args.slice(-2)), ['--', url]);
+  assert.equal(args[args.indexOf('-o') + 1].includes('%(playlist_index)s'), false);
+});
+
+test('explicit playlist downloads keep playlist selection and indexed filenames', async () => {
+  const url = 'https://www.youtube.com/watch?v=test-video&list=test-playlist';
+  const h = harness();
+  const pending = h.handlers['download:start']({}, { url, playlistIndex: true });
+  const { child, args } = h.processes[0];
+  child.emit('spawn'); assert.equal((await pending).success, true); child.emit('close', 0);
+  assert.equal(args.includes('--yes-playlist'), true);
+  assert.equal(args.includes('--no-playlist'), false);
+  assert.deepEqual(Array.from(args.slice(-2)), ['--', url]);
+  assert.equal(args[args.indexOf('-o') + 1].includes('%(playlist_index)s.'), true);
 });
 
 test('automatic, MP3 and only-subtitle requests preserve their own policies', async () => {
