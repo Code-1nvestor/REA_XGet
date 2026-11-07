@@ -1,0 +1,90 @@
+{
+  "version": "1.0.7",
+  "date": "2026-11-07",
+  "status": "installed-and-live-4k-validated",
+  "sourceCommit": "8cd071b12c8af11740b17cddd2ced621c6dee2b6",
+  "installer": {
+    "path": "dist/1.0.7/XGetClone-Setup-1.0.7.exe",
+    "bytes": 177382569,
+    "sha256": "5d1cad345654be62ea1e0c496290156b95191c0b22981ba554cad2c4f51c2c21",
+    "executed": true,
+    "exitCode": 0
+  },
+  "asar": {
+    "path": "dist/1.0.7/win-unpacked/resources/app.asar",
+    "bytes": 223370,
+    "sha256": "c56652a21c2fb2fd290677246b6d9c8ee632ca98eb5631ab531bdb2ecef7d619"
+  },
+  "executable": {
+    "path": "dist/1.0.7/win-unpacked/XGet Clone.exe",
+    "bytes": 186328576,
+    "sha256": "aa8b3ee8e167206fe05b17101a18d40260769d30ffc5fe247bd4ed7f3b7635b8"
+  },
+  "verification": {
+    "targetedTestsPassed": 89,
+    "isolatedParseUiPassed": true,
+    "toolchainManifestPassed": true,
+    "packagedSourceFilesMatched": 24,
+    "packagedExtensionFilesMatched": 5,
+    "installedBuildFilesMatched": 86,
+    "sameUrl4kParseAndDownloadPassed": true,
+    "chromeNeverActivelyClosedOrRestarted": true,
+    "chromeProcessSamples": [
+      18,
+      17
+    ],
+    "extensionConsentAutomaticallyReconnectedAfterAppRestart": true,
+    "manualNewAuthorizationRequired": false,
+    "persistedCompletionEventObserved": true
+  },
+  "media": {
+    "videoId": "U-YoxEdru84",
+    "originalInputIncludedPlaylistParameter": true,
+    "video": [
+      {
+        "codec": "av1",
+        "width": 3840,
+        "height": 2160
+      }
+    ],
+    "audio": [
+      {
+        "codec": "opus"
+      }
+    ],
+    "durationSeconds": 328.941,
+    "bytes": 1153595044,
+    "sha256": "81866a867b335bbab5761381c87744f5b424196a6253a054e310b56e702e6bb1",
+    "fullAudioVideoDecodePassed": true,
+    "decodeExitCode": 0,
+    "directory": ".tmp_test/download-debug-20261107/new-download"
+  },
+  "installation": {
+    "directory": "E:/Program Files/XGet Clone",
+    "previousVersion": "1.0.5",
+    "backupDirectory": ".tmp_test/download-debug-20261107/before-1.0.7",
+    "backedUpProgramFiles": 88,
+    "programBackupHashesVerified": true,
+    "backedUpHelperFiles": 5,
+    "helperModulesUpdated": [
+      "browser-host.js",
+      "native-protocol.js",
+      "browser-auth-policy.js",
+      "auth-diagnostics.js"
+    ],
+    "helperLauncherAndManifestUnchanged": true,
+    "nativeHostRegistrationModifiedByThisRun": false,
+    "registeredVersion": "1.0.7",
+    "downloadDirectoryRestored": "C:/Users/24738/Downloads",
+    "otherConfigValuesPreserved": true,
+    "testDownloadsChargedToDailyLimit": 2,
+    "dailyCounterManuallyModified": false
+  },
+  "limits": [
+    "The exact cause of the failures on 2026-11-06 is unknown because the original download errors were not persisted and the process restarted.",
+    "The original 1.0.5 also completed a 4K download in this session before the code change; playlist scope is a confirmed defect, not a proven cause of the historical incident.",
+    "Anonymous metadata probes required login/verification; this does not prove the cause of authenticated failures.",
+    "The packaged extension is 1.0.6, but the loaded Chrome worker version and one-second fast reconnection were not independently verified.",
+    "Existing file-safety, pause/resume, queue and quota-policy issues were not fixed in this release."
+  ]
+}
