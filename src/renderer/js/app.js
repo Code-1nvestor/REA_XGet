@@ -99,6 +99,7 @@
     // 填充设置表单
     $('#set-language').value = state.config.language;
     $('#set-theme').value = state.config.theme;
+    $('#set-close-behavior').value = state.config.closeBehavior === 'tray' ? 'tray' : 'quit';
     $('#set-dl-dir').value = state.config.downloadDir;
     $('#set-concurrent').value = String(state.config.maxConcurrent);
     $('#set-speed').value = state.config.speedLimit;
@@ -232,6 +233,7 @@
     const patch = {
       language: $('#set-language').value,
       theme: $('#set-theme').value,
+      closeBehavior: $('#set-close-behavior').value,
       downloadDir: $('#set-dl-dir').value,
       maxConcurrent: parseInt($('#set-concurrent').value),
       speedLimit: $('#set-speed').value,

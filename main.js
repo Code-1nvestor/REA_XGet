@@ -2,7 +2,7 @@
  * XGet Clone - Electron 主进程
  * 职责：窗口创建、IPC 通信、子进程管理（yt-dlp/ffmpeg）、配置持久化
  */
-const { app, BrowserWindow, ipcMain, clipboard, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, dialog, shell, Menu, Tray } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -49,6 +49,7 @@ let CONFIG_FILE = '';
 const DEFAULT_CONFIG = {
   language: 'zh',
   theme: 'white',
+  closeBehavior: 'quit',
   downloadDir: '',   // app ready 后填充
   cacheDir: '',      // app ready 后填充
   maxConcurrent: 3,
@@ -71,6 +72,9 @@ const DEFAULT_CONFIG = {
 };
 
 let mainWindow = null;
+let tray = null;
+let trayIcon = null;
+let isQuitting = false;
 let config = { ...DEFAULT_CONFIG };
 let browserBridge = null;
 let operationLog = () => {};
@@ -129,6 +133,7 @@ function loadConfig() {
       const saved = JSON.parse(raw);
       // 合并但不让空值覆盖默认路径
       config = { ...DEFAULT_CONFIG, ...saved };
+      config.closeBehavior = saved.closeBehavior === 'tray' ? 'tray' : 'quit';
       if (!config.downloadDir) config.downloadDir = DEFAULT_CONFIG.downloadDir;
       if (!config.cacheDir) config.cacheDir = DEFAULT_CONFIG.cacheDir;
     }
@@ -147,6 +152,36 @@ function saveConfig() {
 }
 
 // ---------- 窗口创建 ----------
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function destroyTray() {
+  tray?.destroy();
+  tray = null;
+}
+
+function ensureTray() {
+  if (tray) return true;
+  if (!trayIcon || trayIcon.isEmpty()) return false;
+  try {
+    tray = new Tray(trayIcon);
+    tray.setToolTip('XGet Clone');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '打开主窗口', click: showMainWindow },
+      { label: '退出软件', click: () => app.quit() },
+    ]));
+    tray.on('click', showMainWindow);
+    return true;
+  } catch {
+    destroyTray();
+    return false;
+  }
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1200,
@@ -170,8 +205,16 @@ function createWindow() {
     mainWindow.webContents.openDevTools();
   }
 
+  mainWindow.on('close', event => {
+    if (isQuitting || config.closeBehavior !== 'tray') return;
+    event.preventDefault();
+    if (ensureTray()) mainWindow.hide();
+    else mainWindow.minimize();
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
+    // Closing the main window in exit mode must also close an open floating ball.
+    if (!isQuitting) floatBallWindow?.close();
   });
 }
 
@@ -181,6 +224,10 @@ ipcMain.handle('config:get', () => config);
 ipcMain.handle('config:set', (event, patch) => {
   const wasExtension = ytdlp.usesExtension(config);
   config = { ...config, ...patch };
+  if (config.closeBehavior !== 'tray') {
+    config.closeBehavior = 'quit';
+    destroyTray();
+  }
   // 嵌套对象合并（如 proxy）
   if (patch.proxy) {
     config.proxy = { ...DEFAULT_CONFIG.proxy, ...config.proxy, ...patch.proxy };
@@ -772,10 +819,7 @@ function broadcastFloatballCount() {
 }
 
 ipcMain.handle('floatball:showMain', () => {
-  if (mainWindow) {
-    mainWindow.show();
-    mainWindow.focus();
-  }
+  showMainWindow();
   return true;
 });
 
@@ -812,7 +856,8 @@ ipcMain.handle('license:refreshOnline', async () => {
 app.disableHardwareAcceleration();
 const ownsAppInstance = !app.requestSingleInstanceLock || app.requestSingleInstanceLock();
 if (!ownsAppInstance) app.quit();
-app.on('second-instance', () => { if (mainWindow) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
+app.on('before-quit', () => { isQuitting = true; });
+app.on('second-instance', showMainWindow);
 if (ownsAppInstance) app.whenReady().then(async () => {
   // app ready 后才能调用 getPath
   APP_DATA_DIR = path.join(app.getPath('userData'), 'XGetClone');
@@ -839,6 +884,9 @@ if (ownsAppInstance) app.whenReady().then(async () => {
   licenseModule.initLicense(path.join(APP_DATA_DIR, 'license.dat'));
   licenseModule.initDailyCounter(path.join(APP_DATA_DIR, 'daily.dat'));
 
+  // Use the existing program icon for the notification area.
+  try { trayIcon = await app.getFileIcon(process.execPath, { size: 'small' }); }
+  catch { /* Tray mode falls back to minimizing in the taskbar if no icon is available. */ }
   createWindow();
 
   // 初始化浏览器媒体嗅探（监听 webview 的网络响应）
@@ -847,7 +895,7 @@ if (ownsAppInstance) app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
-    }
+    } else showMainWindow();
   });
 });
 
@@ -866,6 +914,7 @@ app.on('window-all-closed', () => {
 });
 // Normal quit also removes this process's invocation folders if close callbacks have not run yet.
 app.on('will-quit', () => {
+  destroyTray();
   browserBridge?.close();
   for (const controller of browserParses) controller.abort();
   for (const task of downloadTasks.values()) if (task.proc) task.proc.kill('SIGKILL');
