@@ -9,6 +9,7 @@ let mode = 'locked', calls = 0, downloads = [];
 const config = { theme: 'white', language: 'zh', downloadDir: profile, maxConcurrent: 1, speedLimit: 'unlimited', cookieBrowser: 'chrome', useCookies: true };
 for (const [channel, callback] of Object.entries({
   'config:get': () => config,
+  'browser:getMedia': () => [],
   'config:set': (e, patch) => Object.assign(config, patch),
   'tools:check': () => ({ ytDlp: true, node: true }),
   'license:get': () => ({ level: 'free', dailyCount: 0, freeLimits: { dailyDownloads: 5 } }),
@@ -30,10 +31,13 @@ for (const [channel, callback] of Object.entries({
 
 app.whenReady().then(async () => {
   // No external pages, accounts, downloads, personal config or license files are used.
-  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => callback({ cancel: true }));
+  for (const isolatedSession of [session.defaultSession, session.fromPartition('persist:xget-browser')]) {
+    isolatedSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => callback({ cancel: true }));
+  }
   const win = new BrowserWindow({ show: false, width: 1000, height: 760, webPreferences: { preload: path.resolve(__dirname, '..', 'preload.js'), contextIsolation: true, nodeIntegration: false, webviewTag: true } });
   try {
     await win.loadFile(path.resolve(__dirname, '..', 'src/renderer/index.html'));
+    await require('./browser_layout')(win);
     const evaluate = code => win.webContents.executeJavaScript(code);
     await evaluate("Promise.all([window.xgetAnalyzeUrl('https://example.com/video'), window.xgetAnalyzeUrl('https://example.com/video')])");
     assert.equal(calls, 1, 'Duplicate clicks must not issue another request');

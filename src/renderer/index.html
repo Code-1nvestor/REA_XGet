@@ -40,6 +40,8 @@
     /* ===== 基础重置 ===== */
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
+      display: flex;
+      flex-direction: column;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
       background: var(--bg-primary);
       color: var(--text-primary);
@@ -82,6 +84,7 @@
       display: flex;
       align-items: center;
       height: 48px;
+      flex-shrink: 0;
       background: var(--bg-secondary);
       border-bottom: 1px solid var(--border);
       padding: 0 12px;
@@ -274,8 +277,9 @@
     .parse-formats label { display: block; font-size: 12px; margin-bottom: 4px; color: var(--text-secondary); }
     .parse-actions { display: flex; gap: 8px; justify-content: flex-end; }
 
-    /* ===== 浏览器页面（占位） ===== */
+    /* ===== 浏览器页面 ===== */
     #page-browser {
+      overflow: hidden;
       align-items: stretch;
       justify-content: flex-start;
       color: var(--text-primary);
@@ -316,6 +320,7 @@
     }
     #bw-webview {
       flex: 1;
+      min-width: 0;
       border: none;
       background: #fff;
     }
