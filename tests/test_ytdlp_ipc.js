@@ -12,7 +12,7 @@ const formats = require('../src/shared/format-selection');
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function harness(t, packaged = false, { missingFfmpeg = false, extension = false, authError, waitForCookies } = {}) {
+function harness(t, packaged = false, { missingFfmpeg = false, extension = false, authError, waitForCookies, parseStderr = 'Could not copy Chrome cookie database' } = {}) {
   const handlers = {}, processes = [], events = [], logs = [], operationRecords = [], located = [];
   let cleaned = 0, captured;
   const base = fs.realpathSync(os.tmpdir());
@@ -61,7 +61,14 @@ function harness(t, packaged = false, { missingFfmpeg = false, extension = false
         ...ytdlp,
         validate: (url, cfg, tools) => ytdlp.validate(url, cfg, tools, () => true),
         createContext: () => ({ env: {}, writeCookies: () => 'C:\isolated\cookies.txt', cleanup: () => cleaned++ }),
-        parse: async (url, cfg, tools) => { captured = { url, cfg, tools }; return ytdlp.failure('COOKIE_LOCKED'); },
+        parse: (url, cfg, tools, deps) => {
+          captured = { url, cfg, tools };
+          return ytdlp.parse(url, cfg, tools, {
+            ...deps, exists: () => true,
+            createContext: () => ({ env: {}, writeCookies: () => 'synthetic-cookie-file', cleanup() {} }),
+            execFile: (exe, args, options, done) => done(new Error('exit 1'), '', parseStderr),
+          });
+        },
       };
       if (name === './src/main/license') return { canDownload: () => ({ allowed: true }), getLevel: () => 'pro', LEVELS: { FREE: 'free' } };
       if (name === './src/main/tools') return { log: (...args) => logs.push(args) };
@@ -94,6 +101,8 @@ test('Chrome extension download obtains fresh state and reports website rejectio
     child.emit('spawn');
     if (i === 1) {
       child.stderr.emit('data', Buffer.from('Sign in to confirm you are not a bot SECRET'));
+      child.stderr.emit('data', Buffer.from('\n' + 'x'.repeat(5000)));
+      child.stderr.emit('data', Buffer.from('\nRequested format is not available.'));
       child.emit('close', 1);
     } else child.finish();
     await flush();
@@ -102,6 +111,7 @@ test('Chrome extension download obtains fresh state and reports website rejectio
   assert.equal(h.cleaned, 2);
   assert.equal(h.bridge.invalidations, 1);
   assert.equal(h.last().code, 'SESSION_REAUTH_REQUIRED');
+  assert.deepEqual(h.operationRecords.at(-1), ['download', 'SESSION_REAUTH_REQUIRED', 'LOGIN_REQUIRED', 1]);
   assert.match(h.last().action, /保持 Chrome 打开/);
   assert.equal(JSON.stringify([h.events, h.logs]).includes('SECRET'), false);
 });
@@ -201,6 +211,23 @@ for (const packaged of [false, true]) {
     assert.equal(h.logs.flat().join(' ').includes('example.com'), false);
   });
 }
+
+test('parse IPC logs the fixed cause and only invalidates authorization on explicit verification', async t => {
+  const format = 'Requested format is not available.';
+  for (const [stderr, code, reason, invalidations] of [
+    ['Sign in to confirm you are not a bot.\n' + format, 'SESSION_REAUTH_REQUIRED', 'LOGIN_REQUIRED', 1],
+    [format, 'NO_MEDIA_FORMATS', 'FORMAT_UNAVAILABLE', 0],
+  ]) {
+    const h = harness(t, false, { extension: true, parseStderr: stderr + ' SECRET' });
+    const result = await h.handlers['ytdlp:parse'](h.event, 'https://youtube.com/watch?v=synthetic');
+    assert.equal(result.code, code);
+    assert.deepEqual(h.operationRecords, [['parse', code, reason]]);
+    assert.doesNotMatch(JSON.stringify([result, h.logs, h.operationRecords]), /SECRET|youtube\.com\/watch/i);
+    assert.equal(h.bridge.calls, 1);
+    assert.equal(h.bridge.invalidations, invalidations);
+    assert.equal(h.handlers['download:list'](h.event).length, 0);
+  }
+});
 
 test('download keeps Cookie failure, uses bundled JS/FFmpeg, and cleans up without retry', async t => {
   const h = harness(t);
@@ -371,16 +398,20 @@ test('missing FFmpeg rejects merge/MP3 before spawning, but permits original aud
   }
 });
 
-test('unavailable requested quality reports failure once, without lower-quality fallback', async t => {
-  const h = harness(t);
-  const pending = await h.start({ url: 'https://example.com/video', format: formats.selectorForHeight(2160) });
-  const child = h.processes[0].child;
-  child.emit('spawn'); pending;
-  child.stderr.emit('data', Buffer.from('Requested format is not available. SECRET'));
-  child.emit('close', 1); await flush();
-  assert.equal(h.processes.length, 1);
-  const result = h.last();
-  assert.equal(result.code, 'FORMAT_UNAVAILABLE');
-  assert.equal(result.status, 'failed');
-  assert.equal(JSON.stringify(h.events).includes('SECRET'), false);
-});
+for (const [format, code] of [[formats.selectorForHeight(2160), 'FORMAT_UNAVAILABLE'], ['best', 'NO_MEDIA_FORMATS']]) {
+  test('unavailable download format reports ' + code + ' without retrying', async t => {
+    const h = harness(t);
+    await h.start({ url: 'https://example.com/video', format });
+    const child = h.processes[0].child;
+    child.emit('spawn');
+    child.stderr.emit('data', Buffer.from('Requested format is not available. SECRET'));
+    child.emit('close', 1); await flush();
+    assert.equal(h.processes.length, 1);
+    const result = h.last();
+    assert.equal(result.code, code);
+    if (code === 'FORMAT_UNAVAILABLE') assert.match(result.action, /其他画质/);
+    else assert.doesNotMatch(result.action, /其他画质/);
+    assert.equal(result.status, 'failed');
+    assert.equal(JSON.stringify(h.events).includes('SECRET'), false);
+  });
+}

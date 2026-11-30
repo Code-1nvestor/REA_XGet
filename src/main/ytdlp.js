@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { engineDiagnostic, isSessionExpired } = require('./operation-log');
 
 const BROWSERS = new Set(['chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi']);
 const activeContexts = new Set();
@@ -27,6 +28,7 @@ const ERRORS = {
   RUNTIME_MISSING: ['缺少 JavaScript 运行组件', '请重新安装完整安装包，检查安全软件是否隔离了 node.exe。'],
   FFMPEG_MISSING: ['缺少音视频合并组件', '所选画质可能需要分别下载视频和音频。请重新安装完整安装包，检查 FFmpeg 是否被安全软件隔离。'],
   FORMAT_UNAVAILABLE: ['所选画质或格式当前不可用', '软件没有自动降低清晰度。请重新解析并选择其他画质，或确认网站当前向该账户提供所选画质。'],
+  NO_MEDIA_FORMATS: ['未能取得可下载的音视频格式', '请在浏览器中打开同一链接，确认能播放后再回到软件重新解析。'],
   COOKIE_BROWSER: ['浏览器设置无效', '请打开设置，重新选择用于读取 Cookie 的浏览器并保存。'],
   COOKIE_LOCKED: ['无法读取浏览器 Cookie，文件可能正被占用', '请手动完全退出所选浏览器（包括后台进程），然后重试。软件不会自动关闭浏览器。'],
   COOKIE_DECRYPT: ['无法解密浏览器 Cookie', '浏览器的加密保护或运行账户可能不兼容。请更新解析组件，或选择已登录的受支持浏览器；不要关闭浏览器安全保护。'],
@@ -94,35 +96,38 @@ function commonArgs(config, tools, cookieFile) {
   return args;
 }
 
-function classifyError(error, stderr = '', config = {}) {
+function classifyError(error, stderr = '', config = {}, { formatSelected = false, reason: previousReason } = {}) {
   if (usesExtension(config) && error?.name === 'AbortError') return failure('BROWSER_AUTH_REVOKED');
   if (ERRORS[error?.code] && /^(BROWSER_|SESSION_)/.test(error.code)) return failure(error.code);
   if (error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return failure('OUTPUT_TOO_LARGE');
   // Only inspect raw text in memory. It can contain URLs, headers and local profile paths.
-  const text = `${stderr}\n${error?.message || ''}`;
-  if (usesExtension(config) && isSessionExpired(text)) return failure('SESSION_REAUTH_REQUIRED');
-  if (/could not copy.*cookie|cookie.*(?:locked|being used)|database is locked|permission denied.*cookies/i.test(text)) return failure('COOKIE_LOCKED');
-  if (/decrypt|DPAPI|app.bound|v20 cookie/i.test(text)) return failure('COOKIE_DECRYPT');
-  if (/could not find.*cookie|(?:cookie|profile).*does not exist|no such file.*cookie/i.test(text)) return failure('COOKIE_MISSING');
-  if (/requested format.*not available|no video formats found|no suitable formats/i.test(text)) return failure('FORMAT_UNAVAILABLE');
-  if (/ffmpeg.*(?:not found|not installed)|(?:not found|not installed).*ffmpeg/i.test(text)) return failure('FFMPEG_MISSING');
-  if (/sign in|not a bot|login.required|use --cookies|authentication required/i.test(text)) {
-    if (usesExtension(config)) return failure('SESSION_REAUTH_REQUIRED');
-    const result = failure('AUTH_REQUIRED');
-    if (wantsCookies(config)) result.action = '已尝试使用所选浏览器 Cookie，但网站仍要求验证。请在该浏览器确认登录和播放正常，完全退出后重试；也可能存在网络或账户访问限制。';
+  const diagnostic = engineDiagnostic(error, stderr);
+  const { text } = diagnostic;
+  const reason = previousReason ?? diagnostic.reason;
+  const fail = code => ({ ...failure(code), reason });
+  if (usesExtension(config) && reason === 'SESSION_EXPIRED') return fail('SESSION_REAUTH_REQUIRED');
+  if (/could not copy.*cookie|cookie.*(?:locked|being used)|database is locked|permission denied.*cookies/i.test(text)) return fail('COOKIE_LOCKED');
+  if (/decrypt|DPAPI|app.bound|v20 cookie/i.test(text)) return fail('COOKIE_DECRYPT');
+  if (/could not find.*cookie|(?:cookie|profile).*does not exist|no such file.*cookie/i.test(text)) return fail('COOKIE_MISSING');
+  if (reason === 'PROXY_AUTH') return fail('NETWORK');
+  if (reason === 'LOGIN_REQUIRED' || reason === 'SESSION_EXPIRED') {
+    if (usesExtension(config)) return { ...fail('SESSION_REAUTH_REQUIRED'), error: ERRORS.AUTH_REQUIRED[0] };
+    const result = fail('AUTH_REQUIRED');
+    if (config.cookieSource === 'extension' && config.cookieBrowser === 'chrome') {
+      const settings = config.privacyMode ? '关闭隐私模式并启用浏览器 Cookie' : '启用浏览器 Cookie';
+      result.action = `请在浏览器中打开同一链接并按网站提示完成验证。对于 YouTube 链接，可保持 Chrome 打开，在设置中${settings}，保存并授权登录助手后再解析。`;
+    } else if (wantsCookies(config)) result.action = '已尝试使用所选浏览器 Cookie，但网站仍要求验证。请在该浏览器确认登录和播放正常，完全退出后重试；也可能存在网络或账户访问限制。';
     else if (config.privacyMode) result.action = '隐私模式禁止读取浏览器 Cookie。若希望使用登录状态，请在设置中关闭隐私模式、启用 Cookie 并选择浏览器；保存后完全退出浏览器再试。';
     return result;
   }
-  if (/no supported javascript|javascript runtime|n challenge|nsig extraction|signature solving|challenge solving/i.test(text)) return failure('RUNTIME_FAILED');
-  if (error?.killed || error?.code === 'ETIMEDOUT' || /timed out|timeout/i.test(text)) return failure('TIMEOUT');
-  if (/proxyerror|unable to download webpage|connection|network is unreachable|name resolution|certificate verify failed|HTTP Error (403|407|429|5\d\d)/i.test(text)) return failure('NETWORK');
-  if (/video unavailable|private video|not available|has been removed|copyright/i.test(text)) return failure('UNAVAILABLE');
-  if (['ENOENT', 'EACCES', 'EPERM'].includes(error?.code)) return failure('START_FAILED');
-  return failure('UNKNOWN');
-}
-
-function isSessionExpired(text) {
-  return /(?:cookies?|session)[^\r\n]{0,120}(?:no longer valid|(?:has |have |is |are )?expired|have (?:likely )?been rotated)/i.test(text);
+  if (reason === 'FORMAT_UNAVAILABLE') return fail(formatSelected ? 'FORMAT_UNAVAILABLE' : 'NO_MEDIA_FORMATS');
+  if (/ffmpeg.*(?:not found|not installed)|(?:not found|not installed).*ffmpeg/i.test(text)) return fail('FFMPEG_MISSING');
+  if (/no supported javascript|javascript runtime|n challenge|nsig extraction|signature solving|challenge solving/i.test(text)) return fail('RUNTIME_FAILED');
+  if (error?.killed || error?.code === 'ETIMEDOUT' || /timed out|timeout/i.test(text)) return fail('TIMEOUT');
+  if (/proxyerror|unable to download webpage|connection|network is unreachable|name resolution|certificate verify failed|HTTP Error (403|407|429|5\d\d)/i.test(text)) return fail('NETWORK');
+  if (/video unavailable|private video|not available|has been removed|copyright/i.test(text)) return fail('UNAVAILABLE');
+  if (['ENOENT', 'EACCES', 'EPERM'].includes(error?.code)) return fail('START_FAILED');
+  return fail('UNKNOWN');
 }
 
 function createContext() {

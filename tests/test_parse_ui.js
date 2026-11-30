@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, session } = require('electron');
 const path = require('path');
 const assert = require('assert/strict');
+const { classifyError } = require('../src/main/ytdlp');
 const profile = process.env.XGET_TEST_PROFILE;
 if (!profile) throw new Error('Use node tests/run_parse_ui.js to isolate the test profile');
 app.setPath('userData', profile);
@@ -59,6 +60,10 @@ for (const [channel, callback] of Object.entries({
     calls++;
     await new Promise(resolve => setTimeout(resolve, 80));
     if (mode === 'throw') throw new Error('Simulated IPC failure');
+    if (mode === 'verification' || mode === 'no-formats') {
+      const stderr = mode === 'verification' ? 'Sign in to confirm you are not a bot.\nRequested format is not available.' : 'No video formats found!';
+      return classifyError(new Error('exit 1'), stderr, { ...config, cookieSource: 'extension' });
+    }
     if (mode === 'success') return { success: true, infos: [{ title: '测试视频', duration: 188, formats: [
       { height: 2160, ext: 'webm', vcodec: 'vp9', acodec: 'none' },
       { ext: 'm4a', vcodec: 'none', acodec: 'aac' },
@@ -106,6 +111,18 @@ app.whenReady().then(async () => {
     mode = 'throw';
     await evaluate("window.xgetAnalyzeUrl('https://example.com/video')");
     assert.equal(await evaluate("document.querySelector('#parse-error-code').textContent"), '错误编号：APP_REQUEST_FAILED');
+    for (const [scenario, code, message] of [
+      ['verification', 'SESSION_REAUTH_REQUIRED', /网站要求登录或验证/],
+      ['no-formats', 'NO_MEDIA_FORMATS', /可下载的音视频格式/],
+    ]) {
+      mode = scenario;
+      await evaluate("window.xgetAnalyzeUrl('https://example.com/video')");
+      assert.equal(await evaluate("document.querySelector('#parse-error-code').textContent"), '错误编号：' + code);
+      assert.match(await evaluate("document.querySelector('#parse-error-message').textContent"), message);
+      assert.doesNotMatch(await evaluate("document.querySelector('#parse-error-action').textContent"), /其他画质/);
+      assert.equal(await evaluate("!document.querySelector('#parse-error').hidden && !document.querySelector('#parse-modal').classList.contains('show')"), true);
+      assert.equal(downloads.length, 0);
+    }
     mode = 'success';
     await evaluate("window.xgetAnalyzeUrl('https://example.com/video')");
     assert.equal(await evaluate("document.querySelector('#parse-modal').classList.contains('show') && document.querySelector('#parse-error').hidden"), true);

@@ -23,6 +23,8 @@ test('engine messages become fixed reasons; explicit expiry takes precedence ove
     [null, 'The provided YouTube account cookies are no longer valid.\nHTTP Error 403: Forbidden', 'SESSION_EXPIRED'],
     [null, 'HTTP Error 403: Forbidden', 'HTTP_403'],
     [null, 'Sign in to confirm you are not a bot.\nHTTP Error 403: Forbidden', 'LOGIN_REQUIRED'],
+    [new Error('Command failed: yt-dlp -- https://example.test/?login_required\nRequested format is not available.'), '', 'FORMAT_UNAVAILABLE'],
+    [null, 'Requested format is not available.\nAuthentication is required.', 'LOGIN_REQUIRED'],
     [null, 'ERROR: This playlist does not exist.', 'PLAYLIST_UNAVAILABLE'],
     [null, 'Requested format is not available.', 'FORMAT_UNAVAILABLE'],
     [null, 'HTTP Error 429: Too Many Requests', 'HTTP_429'],
@@ -44,7 +46,7 @@ test('logs persist across new logger instances without credentials, URLs, metada
   const secret = 'Cookie: SID=secret-cookie; https://example.test/private?token=secret-token C:/Users/private/name';
   const record = createOperationLog(directory);
   record('download', 'NETWORK', diagnosticReason(new Error(secret), 'HTTP Error 403: Forbidden'), 1);
-  createOperationLog(directory)('parse', 'COMPLETED');
+  createOperationLog(directory)('parse', 'NO_MEDIA_FORMATS', 'FORMAT_UNAVAILABLE');
   // Unknown strings/objects are dropped, and arbitrary exit data is never serialized.
   record('download', secret, 'NONE', 1);
   record(secret, 'NETWORK', 'NONE', 1);
@@ -54,7 +56,8 @@ test('logs persist across new logger instances without credentials, URLs, metada
   const rows = read(directory);
   assert.equal(rows.length, 3);
   assert.equal(rows[0].reason, 'HTTP_403'); assert.equal(rows[0].exitCode, 1);
-  assert.equal(rows[1].code, 'COMPLETED'); assert.equal(rows[2].exitCode, null);
+  assert.equal(rows[1].code, 'NO_MEDIA_FORMATS'); assert.equal(rows[1].reason, 'FORMAT_UNAVAILABLE');
+  assert.equal(rows[2].exitCode, null);
   for (const row of rows) {
     assert.deepEqual(Object.keys(row), ['at', 'pid', 'phase', 'code', 'reason', 'exitCode']);
     assert.match(row.at, /^\d{4}-\d\d-\d\dT.*Z$/);

@@ -93,7 +93,13 @@ test('format projection preserves DRM markers for the publicInfo filter and hand
 });
 
 test('missing format lists project to an empty array with valid JSON defaults', () => {
-  fixtureRun({ id: 'offline-empty', title: 'Synthetic unavailable formats', formats: [] }, execute => {
+  fixtureRun({ id: 'offline-empty', title: 'Synthetic unavailable formats', extractor: 'generic', extractor_key: 'Generic', formats: [] }, execute => {
+    assert.throws(() => execute(['--print', ytdlp.PARSE_OUTPUT_TEMPLATE]), error => {
+      const result = ytdlp.classifyError(error, error.stderr);
+      assert.equal(result.code, 'NO_MEDIA_FORMATS');
+      assert.equal(result.reason, 'FORMAT_UNAVAILABLE');
+      return true;
+    });
     const { info } = projected(execute, ['--ignore-no-formats-error']);
     assert.deepEqual(info.formats, []);
     assert.equal(info.uploader, null);

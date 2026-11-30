@@ -75,14 +75,14 @@ function buildArgs(request, config, dir, commonArgs) {
   return args;
 }
 
-function runProcess(spawn, exe, args, options, control, ytdlp) {
+function runProcess(spawn, exe, args, options, control) {
   return new Promise(resolve => {
     const { signal, status, progress } = control;
     signal.throwIfAborted();
     const child = spawn(exe, args, options);
     const decoder = new StringDecoder('utf8');
     const results = new Set();
-    let startError, output = '', stderr = '', expired = false, reason = 'NONE';
+    let startError, output = '', stderr = '', authReason, reason = 'NONE';
 
     function readLine(line) {
       if (line.startsWith(OUTPUT_MARKER)) {
@@ -108,15 +108,16 @@ function runProcess(spawn, exe, args, options, control, ytdlp) {
     });
     child.stderr.on('data', data => {
       const combined = stderr + data.toString();
-      expired ||= ytdlp.isSessionExpired(combined);
       const detected = diagnosticReason(null, combined);
+      // The final stderr window may contain only the follow-up format error.
+      if (detected === 'SESSION_EXPIRED' || (detected === 'LOGIN_REQUIRED' && !authReason)) authReason = detected;
       if (detected !== 'NONE') reason = detected;
       stderr = combined.slice(-4000);
     });
     child.once('close', exitCode => {
       signal.removeEventListener('abort', abort);
       readLine(output + decoder.end());
-      resolve({ exitCode, startError, stderr, expired, reason, results: [...results] });
+      resolve({ exitCode, startError, stderr, reason: authReason || reason, results: [...results] });
     });
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
@@ -198,13 +199,14 @@ function createDownloadRunner({ ytdlp, tools, spawn, createOutputStage, probe, l
       const args = buildArgs(request, config, stage.directory, ytdlp.commonArgs(config, tools, cookies));
       if (license.getLevel() === license.LEVELS.FREE) license.incrementDailyCount();
       onStart(taskId);
-      const processResult = await runProcess(spawn, tools.ytDlp, args, { cwd: stage.directory, env: context.env, windowsHide: true }, control, ytdlp);
+      const processResult = await runProcess(spawn, tools.ytDlp, args, { cwd: stage.directory, env: context.env, windowsHide: true }, control);
       exitCode = processResult.exitCode;
       signal.throwIfAborted();
       if (exitCode !== 0 || processResult.startError) {
-        const { expired, startError, stderr, reason } = processResult;
-        const result = expired && ytdlp.usesExtension(config) ? ytdlp.failure('SESSION_REAUTH_REQUIRED') : ytdlp.classifyError(startError, stderr, config);
-        return report(result, expired ? 'SESSION_EXPIRED' : reason !== 'NONE' ? reason : diagnosticReason(startError, stderr));
+        const { startError, stderr } = processResult;
+        const reason = processResult.reason === 'NONE' ? diagnosticReason(startError, stderr) : processResult.reason;
+        const formatSelected = Boolean(request.format) && request.format !== 'best' && request.format !== formats.AUTO_SELECTOR;
+        return report(ytdlp.classifyError(startError, stderr, config, { formatSelected, reason }), reason);
       }
       control.status('checking');
       return report(await verifyArtifacts(request, stage, processResult.results, control, probe));

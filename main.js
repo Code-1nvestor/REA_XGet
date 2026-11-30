@@ -289,7 +289,7 @@ ipcMain.handle('ytdlp:parse', async (event, url) => {
     if (result.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
     if (!result.success) {
       toolsModule.log('warn', '解析失败: ' + result.code);
-      operationLog('parse', result.code);
+      operationLog('parse', result.code, result.reason);
     }
     return result;
   } finally { if (controller) browserParses.delete(controller); }
