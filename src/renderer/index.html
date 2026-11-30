@@ -208,7 +208,14 @@
     }
     .dl-progress-fill.completed { background: var(--success); }
     .dl-progress-fill.failed { background: var(--danger); }
-    .dl-actions { display: flex; gap: 4px; align-items: center; }
+    .dl-actions { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+    .dl-thumb-placeholder { display: grid; place-items: center; }
+    .dl-detail { margin: 0 0 6px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+    .dl-detail-error { color: var(--danger); }
+    .dl-artifacts { list-style: none; margin: 0 0 8px; padding: 0; }
+    .dl-artifact { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+    .dl-artifact span { min-width: 0; overflow-wrap: anywhere; font-size: 12px; color: var(--text-secondary); }
+    .dl-artifact button { flex-shrink: 0; }
     .dl-status {
       font-size: 11px;
       padding: 2px 8px;
@@ -220,8 +227,8 @@
     .dl-status.failed { background: rgba(255,77,79,0.1); color: var(--danger); }
     .dl-status.paused { background: rgba(250,173,20,0.1); color: var(--warning); }
     .dl-status.waiting { background: var(--bg-tertiary); color: var(--text-muted); }
-    .dl-status.analyzing { background: rgba(24,144,255,0.1); color: var(--accent); }
-    .dl-status.merging { background: rgba(250,173,20,0.1); color: var(--warning); }
+    .dl-status.preparing { background: rgba(24,144,255,0.1); color: var(--accent); }
+    .dl-status.merging, .dl-status.checking, .dl-status.interrupted { background: rgba(250,173,20,0.1); color: var(--warning); }
     .dl-empty {
       text-align: center;
       padding: 60px 20px;
@@ -276,6 +283,13 @@
     .parse-formats { margin-bottom: 16px; }
     .parse-formats label { display: block; font-size: 12px; margin-bottom: 4px; color: var(--text-secondary); }
     .parse-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .batch-scope { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 0; border: 0; font-size: 13px; }
+    .batch-scope legend { font-size: 12px; color: var(--text-secondary); }
+    .batch-input { display: block; width: 100%; margin-bottom: 8px; resize: vertical; }
+    .batch-summary { margin: 8px 0; color: var(--text-secondary); font-size: 12px; }
+    .batch-row { padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+    .batch-row-note { display: block; margin-top: 3px; color: var(--text-secondary); font-size: 12px; }
+    .batch-preview { max-height: 36vh; overflow-y: auto; margin-bottom: 10px; list-style: none; }
 
     /* ===== 浏览器页面 ===== */
     #page-browser {
@@ -642,8 +656,9 @@
         <button class="btn-default" id="btn-batch" title="批量下载多个链接">批量</button>
         <button class="btn-default" id="btn-oneclick" title="一键下载模式">一键下载</button>
         <div class="dl-stats">
-          <span id="stat-downloading">下载中: 0</span>
-          <span id="stat-completed">已完成: 0</span>
+          <span id="stat-waiting">排队中 0</span>
+          <span id="stat-downloading">处理中 0</span>
+          <span id="stat-completed">已完成 0</span>
         </div>
       </div>
       <div id="parse-error" class="parse-error" role="alert" hidden>
@@ -746,16 +761,27 @@
   </div>
 
   <!-- ===== 批量下载弹窗 ===== -->
-  <div id="batch-modal">
+  <div id="batch-modal" role="dialog" aria-modal="true" aria-labelledby="batch-title">
     <div class="parse-dialog">
-      <h3>批量下载</h3>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
-        每行粘贴一个链接，或粘贴包含多个链接的文本，将自动提取所有视频地址
+      <h3 id="batch-title">批量下载</h3>
+      <fieldset id="batch-scope" class="batch-scope">
+        <legend>下载范围</legend>
+        <label><input type="radio" name="batch-scope" id="batch-single" checked /> 每个链接只下载一条</label>
+        <label><input type="radio" name="batch-scope" id="batch-playlist" /> 展开整个播放列表</label>
+      </fieldset>
+      <label for="batch-input" id="batch-input-label">粘贴多个视频链接</label>
+      <textarea id="batch-input" class="batch-input" rows="4" spellcheck="false" placeholder="https://example.com/video1&#10;https://example.com/video2"></textarea>
+      <div class="batch-scope">
+        <label><input type="checkbox" id="batch-number" /> 文件名加序号</label>
+        <button type="button" class="btn-default btn-small" id="batch-inspect">预览</button>
       </div>
-      <textarea id="batch-input" rows="8" style="width:100%;resize:vertical;font-size:12px;font-family:Consolas,monospace;" placeholder="https://example.com/video1&#10;https://example.com/video2&#10;..."></textarea>
-      <div class="parse-actions" style="margin-top:12px;">
+      <p id="batch-preset" class="batch-summary"></p>
+      <p id="batch-summary" class="batch-summary" role="status" hidden></p>
+      <ul id="batch-preview" class="batch-preview" aria-label="可下载项目" hidden></ul>
+      <div class="parse-actions">
+        <button type="button" class="btn-default" id="batch-more" hidden>加载更多</button>
         <button class="btn-default" id="batch-cancel">取消</button>
-        <button class="btn-primary" id="batch-start">开始批量下载</button>
+        <button class="btn-primary" id="batch-start" disabled>加入队列</button>
       </div>
     </div>
   </div>
@@ -765,7 +791,7 @@
     <div class="parse-dialog">
       <h3>一键下载模式</h3>
       <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">
-        开启后粘贴链接将直接按预设参数下载，无需逐项选择
+        开启后按预设下载单条视频。播放列表通过“批量”预览后选择。
       </div>
       <div class="setting-row">
         <div><div class="label">质量</div></div>
@@ -795,7 +821,7 @@
             <option value="none">不下载字幕</option>
             <option value="subtitle">下载字幕</option>
             <option value="only-subtitle">仅下载字幕</option>
-            <option value="auto">AI 自动生成字幕</option>
+            <option value="auto">站点自动字幕</option>
           </select>
         </div>
       </div>
@@ -817,10 +843,6 @@
       <div class="setting-row">
         <div><div class="label">下载封面</div></div>
         <div class="control"><input type="checkbox" id="oc-cover" /></div>
-      </div>
-      <div class="setting-row">
-        <div><div class="label">播放列表加数字索引</div></div>
-        <div class="control"><input type="checkbox" id="oc-playlist-index" /></div>
       </div>
       <div class="parse-actions" style="margin-top:12px;">
         <button class="btn-default" id="oc-cancel">取消</button>

@@ -58,8 +58,9 @@
 
     rnState.preview = result.files;
     const changed = result.files.filter((f) => f.changed);
-    $('#rn-count').textContent = `共 ${result.files.length} 个文件，${changed.length} 个将被改名`;
-    $('#rn-apply').disabled = changed.length === 0;
+    const invalid = changed.filter((f) => f.error);
+    $('#rn-count').textContent = `共 ${result.files.length} 个文件，${changed.length} 个将被改名${invalid.length ? `，${invalid.length} 个存在冲突或无效` : ''}`;
+    $('#rn-apply').disabled = changed.length === 0 || invalid.length > 0;
 
     if (result.files.length === 0) {
       $('#rn-list').innerHTML = '<div style="color:var(--text-muted);padding:12px;text-align:center;">目录为空</div>';
@@ -68,10 +69,11 @@
 
     $('#rn-list').innerHTML = result.files.map((f) => {
       const arrow = f.changed ? '→' : '=';
-      const color = f.changed ? 'var(--accent)' : 'var(--text-muted)';
+      const color = f.error ? 'var(--danger)' : f.changed ? 'var(--accent)' : 'var(--text-muted)';
+      const error = f.error ? `（${escapeHtml(f.error)}）` : '';
       return `<div style="padding:2px 0;border-bottom:1px dashed var(--border);">
         <span style="color:var(--text-muted);">${escapeHtml(f.old)}</span>
-        <span style="color:${color};"> ${arrow} ${escapeHtml(f.new)}</span>
+        <span style="color:${color};"> ${arrow} ${escapeHtml(f.new)}${error}</span>
       </div>`;
     }).join('');
   });
@@ -80,15 +82,18 @@
     if (!rnState.dir || !rnState.preview) return;
     if (!confirm('确定执行重命名？此操作不可逆！')) return;
 
-    const result = await window.api.tools.renameApply(rnState.dir, currentOp());
+    const result = await window.api.tools.renameApply(rnState.dir, currentOp(), rnState.preview);
     if (result.success) {
       let msg = `已重命名 ${result.renamed} 个文件`;
       if (result.errors && result.errors.length) {
         msg += `，${result.errors.length} 个失败`;
-        console.warn(result.errors);
+        const errors = result.errors.map((error) => `<div style="color:var(--danger);padding:2px 0;">${escapeHtml(error)}</div>`).join('');
+        $('#rn-list').insertAdjacentHTML('beforeend', `<div style="margin-top:8px;border-top:1px solid var(--border);padding-top:6px;">${errors}</div>`);
+        rnState.preview = null;
+        $('#rn-apply').disabled = true;
       }
       showToast(msg, result.errors && result.errors.length ? 'error' : 'success');
-      $('#rn-preview').click(); // 重新预览
+      if (!result.errors || result.errors.length === 0) $('#rn-preview').click(); // 重新预览
     } else {
       showToast('重命名失败: ' + result.error, 'error');
     }

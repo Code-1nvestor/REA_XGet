@@ -11,10 +11,13 @@ const { spawn } = require('child_process');
 // ---------- Cookie 模块 ----------
 const cookieModule = require('./src/main/cookies');
 const ytdlp = require('./src/main/ytdlp');
-const formatSelection = require('./src/shared/format-selection');
 const { BrowserBridge } = require('./src/main/browser-bridge');
 const { attachEditMenu } = require('./src/main/edit-menu');
-const { createOperationLog, diagnosticReason } = require('./src/main/operation-log');
+const { createOperationLog } = require('./src/main/operation-log');
+const { DownloadQueue } = require('./src/main/download-queue');
+const { createDownloadRunner, prepareRequest } = require('./src/main/download-job');
+const { createOutputStage } = require('./src/main/safe-output');
+const { previewPlaylist } = require('./src/main/playlist-preview');
 // ---------- 转换器 / 浏览器嗅探模块 ----------
 const converterModule = require('./src/main/converter');
 const browserModule = require('./src/main/browser');
@@ -79,9 +82,12 @@ let config = { ...DEFAULT_CONFIG };
 let browserBridge = null;
 let operationLog = () => {};
 const browserParses = new Set();
+const activeBrowserDownloads = new Set();
 function revokeBrowserJobs() {
   for (const controller of browserParses) controller.abort();
-  for (const task of downloadTasks.values()) if (task.browserAuth && ['downloading', 'merging'].includes(task.status)) { task.authRevoked = true; task.proc.kill('SIGKILL'); }
+  if (downloadQueue.revoke((request, task) => request.browserAuth || activeBrowserDownloads.has(task.taskId), ytdlp.failure('BROWSER_AUTH_REVOKED'))) {
+    operationLog('download', 'BROWSER_AUTH_REVOKED');
+  }
 }
 async function browserCookieProvider(url) {
   if (!browserBridge || !ytdlp.usesExtension(config)) throw Object.assign(new Error('SESSION_REAUTH_REQUIRED'), { code: 'SESSION_REAUTH_REQUIRED' });
@@ -238,6 +244,7 @@ ipcMain.handle('config:set', (event, patch) => {
   if (wasExtension && !ytdlp.usesExtension(config)) browserBridge?.revoke();
   saveConfig();
   ensureDataDir();
+  downloadQueue.pump();
   return config;
 });
 
@@ -289,221 +296,84 @@ ipcMain.handle('ytdlp:parse', async (event, url) => {
 });
 
 // ---------- IPC: 下载管理 ----------
-// 下载任务映射：id -> { proc, info, status, progress }
-const downloadTasks = new Map();
-let taskCounter = 0;
-
-// 字幕语言映射（yt-dlp 的 --sub-langs 参数）
-const SUB_LANGS = {
-  all: 'all',
-  zh: 'zh.*',
-  en: 'en.*',
-  fr: 'fr.*',
-  de: 'de.*',
-  ja: 'ja.*',
-  ko: 'ko.*',
-  es: 'es.*',
-};
-
-ipcMain.handle('download:start', async (event, opts) => {
-  const {
-    url, format, outputPath,
-    audioOnly = false,        // 仅下载音频并转 MP3
-    subtitleMode = 'none',    // none | subtitle | only-subtitle | auto
-    subtitleLang = 'zh',      // 字幕语言
-    embedThumbnail = false,   // 嵌入封面
-    playlistIndex = false,    // 播放列表文件名加数字索引
-  } = opts;
-  const jobConfig = { ...config, proxy: { ...config.proxy } };
-  if (ytdlp.usesExtension(jobConfig) && !trustedMainFrame(event)) return ytdlp.failure('BROWSER_AUTH_INVALID');
-  const invalid = ytdlp.validate(url, jobConfig, TOOLS);
-  if (invalid) return invalid;
-  let selectedFormat;
-  try { selectedFormat = subtitleMode === 'only-subtitle' ? 'best' : formatSelection.normalizeSelector(format, audioOnly); }
-  catch { return ytdlp.failure('FORMAT_UNAVAILABLE'); }
-  const needsMerge = subtitleMode !== 'only-subtitle' && !audioOnly && selectedFormat.includes('+');
-  if (subtitleMode !== 'only-subtitle' && (audioOnly || needsMerge) && !fs.existsSync(TOOLS.ffmpeg)) {
-    return ytdlp.failure('FFMPEG_MISSING');
-  }
-
-  // 在线校验当前授权（若配置了在线验证服务器，可远程吊销/更新档位）
-  if (config.licenseServer && config.licenseServer.enabled && config.licenseServer.url) {
-    await licenseModule.refreshOnline(config.licenseServer);
-  }
-
-  // 授权检查（免费版：每日下载次数限制）
-  const check = licenseModule.canDownload();
-  if (!check.allowed) {
-    toolsModule.log('warn', `下载被拒绝: ${check.reason}`);
-    return { success: false, error: check.reason, licenseBlocked: true };
-  }
-
-  let preparedContext;
-  let cookieFile;
-  if (ytdlp.usesExtension(jobConfig)) {
-    try {
-      preparedContext = ytdlp.createContext();
-      cookieFile = await ytdlp.prepareCookies(preparedContext, url, jobConfig, browserCookieProvider);
-    } catch (error) {
-      try { preparedContext?.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
-      const result = ytdlp.classifyError(error, '', jobConfig);
-      operationLog('download', result.code, diagnosticReason(error, ''));
-      if (result.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
-      return result;
-    }
-  }
-
-  return new Promise((resolve) => {
-    const taskId = `task_${++taskCounter}`;
-    let context;
-    try { context = preparedContext || ytdlp.createContext(); }
-    catch (error) { resolve(ytdlp.classifyError(error)); return; }
-
-    // 免费版：计入每日下载次数
-    if (licenseModule.getLevel() === licenseModule.LEVELS.FREE) {
-      licenseModule.incrementDailyCount();
-    }
-
-    // 输出模板（播放列表时文件名加数字索引）
-    // Keep different resolutions separate so an old 1080p file cannot satisfy a new 4K request.
-    const filename = audioOnly || selectedFormat === 'bestaudio'
-      ? '%(title)s [%(id)s] [audio].%(ext)s'
-      : '%(title)s [%(id)s] [%(height)sp].%(ext)s';
-    let outputTemplate = outputPath || path.join(config.downloadDir, filename);
-    if (playlistIndex) {
-      const dir = path.dirname(outputTemplate);
-      const base = path.basename(outputTemplate);
-      outputTemplate = path.join(dir, `%(playlist_index)s.${base}`);
-    }
-
-    // Parsing and downloading share runtime, proxy and Cookie policy.
-    function buildDownloadArgs() {
-      const args = [...ytdlp.commonArgs(jobConfig, TOOLS, cookieFile), '--newline', '--progress', '--no-part', '-o', outputTemplate];
-      args.push('-f', selectedFormat);
-      if (needsMerge) args.push('--merge-output-format', jobConfig.preferMp4 ? 'mp4/mkv' : 'mkv');
-
-      // 音频模式：抽取音频并转 MP3
-      if (audioOnly) {
-        args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
-      }
-
-      // 字幕
-      if (subtitleMode === 'only-subtitle') {
-        args.push('--skip-download', '--write-subs');
-        args.push('--sub-langs', SUB_LANGS[subtitleLang] || subtitleLang);
-      } else if (subtitleMode === 'subtitle') {
-        args.push('--write-subs');
-        args.push('--sub-langs', SUB_LANGS[subtitleLang] || subtitleLang);
-      } else if (subtitleMode === 'auto') {
-        args.push('--write-auto-subs');
-        args.push('--sub-langs', SUB_LANGS[subtitleLang] || subtitleLang);
-      }
-
-      // 嵌入封面
-      if (embedThumbnail) {
-        args.push('--embed-thumbnail');
-      }
-
-      // Match parsing's single-video scope unless the user explicitly selected a playlist.
-      args.push(playlistIndex ? '--yes-playlist' : '--no-playlist');
-
-      // 速度限制
-      if (config.speedLimit !== 'unlimited') {
-        args.push('--limit-rate', config.speedLimit);
-      }
-      args.push('--', url);
-      return args;
-    }
-
-    let proc;
-    try {
-      proc = spawn(TOOLS.ytDlp, buildDownloadArgs(), { cwd: config.downloadDir, env: context.env, windowsHide: true });
-    } catch (error) {
-      try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
-      resolve(ytdlp.classifyError(error));
-      return;
-    }
-    downloadTasks.set(taskId, { proc, browserAuth: ytdlp.usesExtension(jobConfig), status: 'downloading', progress: 0, url, format: selectedFormat, stderrBuf: '' });
-    proc.once('spawn', () => resolve({ success: true, taskId }));
-    proc.once('error', error => {
-      const task = downloadTasks.get(taskId);
-      if (task) task.startError = error;
-      resolve(ytdlp.classifyError(error, '', jobConfig));
-    });
+const runDownload = createDownloadRunner({
+  ytdlp, tools: TOOLS, spawn, createOutputStage,
+  probe: (file, signal) => converterModule.probeFile(TOOLS.ffprobe, file, { signal }),
+  license: licenseModule,
+  getConfig: () => ({ ...config, proxy: { ...config.proxy } }),
+  getCookies: browserCookieProvider,
+  onStart: taskId => {
     toolsModule.log('info', '开始下载: ' + taskId);
     operationLog('download', 'STARTED');
-
-    // 进度解析（yt-dlp 输出 [download] xx.x% ...）
-    proc.stdout.on('data', (data) => {
-      const text = data.toString();
-      const match = text.match(/\[download\]\s+([\d.]+)%/);
-      if (match && mainWindow) {
-        const percent = parseFloat(match[1]);
-        const task = downloadTasks.get(taskId);
-        if (!task) return;
-        task.progress = percent;
-        mainWindow.webContents.send('download:progress', { taskId, percent });
-      }
-      // 状态切换检测
-      if (text.includes('[download]') && downloadTasks.get(taskId)?.status === 'downloading') {
-        // 正常下载中
-      } else if (text.includes('Merging') || text.includes('[Merger]')) {
-        const task = downloadTasks.get(taskId);
-        if (!task) return;
-        task.status = 'merging';
-        mainWindow?.webContents.send('download:status', { taskId, status: 'merging' });
-      }
-    });
-
-    proc.stderr.on('data', (data) => {
-      const text = data.toString();
-      const task = downloadTasks.get(taskId);
-      if (task) {
-        const diagnostics = task.stderrBuf + text;
-        task.sessionExpired = task.sessionExpired || ytdlp.isSessionExpired(diagnostics);
-        task.stderrBuf = diagnostics.slice(-4000);
-      }
-      // Raw stderr stays in memory: it may contain account or proxy details.
-    });
-
-    proc.on('close', (code) => {
-      try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
-      const task = downloadTasks.get(taskId);
-      if (!task) return;
-      const error = task.authRevoked ? ytdlp.failure('BROWSER_AUTH_REVOKED') : code === 0 ? null
-        : task.sessionExpired && ytdlp.usesExtension(jobConfig) ? ytdlp.failure('SESSION_REAUTH_REQUIRED') : ytdlp.classifyError(task.startError, task.stderrBuf, jobConfig);
-      operationLog('download', error?.code || 'COMPLETED', task.sessionExpired ? 'SESSION_EXPIRED' : error ? diagnosticReason(task.startError, task.stderrBuf) : 'NONE', code);
-      if (error?.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
-      task.stderrBuf = '';
-      task.status = !error ? 'completed' : 'failed';
-      if (mainWindow) {
-        mainWindow.webContents.send('download:status', { taskId, status: task.status, exitCode: code, ...(error || {}) });
-        if (code === 0) mainWindow.webContents.send('download:progress', { taskId, percent: 100 });
-      }
-      if (code === 0) task.progress = 100;
-      toolsModule.log(code === 0 ? 'info' : 'error', taskId + ': ' + (error?.code || 'COMPLETED'));
-      broadcastFloatballCount();
-    });
-  });
+  },
+  onResult: (taskId, result, reason, exitCode) => {
+    const code = result.success ? 'COMPLETED' : result.code;
+    operationLog('download', code, reason, exitCode);
+    toolsModule.log(result.success ? 'info' : 'warn', taskId + ': ' + code);
+    if (code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
+  },
+  onCleanupError: () => toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'),
 });
 
-ipcMain.handle('download:pause', (event, taskId) => {
-  const task = downloadTasks.get(taskId);
-  if (task && task.proc) {
-    task.proc.kill('SIGTERM');
-    task.status = 'paused';
-    return true;
-  }
-  return false;
+const downloadQueue = new DownloadQueue({
+  getLimit: () => config.maxConcurrent,
+  run: async (request, control) => {
+    if (ytdlp.usesExtension(config)) activeBrowserDownloads.add(control.taskId);
+    try { return await runDownload(request, control); }
+    finally { activeBrowserDownloads.delete(control.taskId); }
+  },
+  onChange(task, kind) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('download:change', { task, kind });
+      if (kind === 'upsert') {
+        const { taskId, status, code, error, action } = task;
+        mainWindow.webContents.send('download:status', { taskId, status, code, error, action });
+      }
+    }
+    broadcastFloatballCount();
+  },
+  onError: (error, operation) => toolsModule.log('warn', 'DOWNLOAD_QUEUE_' + operation.toUpperCase() + '_FAILED'),
 });
 
-ipcMain.handle('download:remove', (event, taskId) => {
-  const task = downloadTasks.get(taskId);
-  if (task && task.proc) {
-    task.proc.kill('SIGKILL');
-  }
-  downloadTasks.delete(taskId);
-  return true;
+ipcMain.handle('download:start', (event, opts) => {
+  if (!trustedMainFrame(event)) return ytdlp.failure('BROWSER_AUTH_INVALID');
+  const prepared = prepareRequest(opts, config, TOOLS, ytdlp, fs.existsSync);
+  if (!prepared.success) return prepared;
+  if (typeof prepared.request.downloadDir !== 'string' || !path.isAbsolute(prepared.request.downloadDir)) return ytdlp.failure('OUTPUT_WRITE_FAILED');
+  try {
+    const task = downloadQueue.enqueue(prepared.request);
+    if (task) return { success: true, taskId: task.taskId, task };
+  } catch { /* The task remains unqueued when its history cannot be written. */ }
+  return { success: false, code: 'QUEUE_UNAVAILABLE', error: '无法保存下载任务', action: '请检查软件数据目录的权限和磁盘空间。' };
+});
+
+ipcMain.handle('download:list', event => trustedMainFrame(event) ? downloadQueue.list() : []);
+ipcMain.handle('download:pause', (event, taskId) => trustedMainFrame(event) && downloadQueue.pause(taskId));
+ipcMain.handle('download:retry', (event, taskId) => trustedMainFrame(event) && downloadQueue.retry(taskId));
+ipcMain.handle('download:remove', (event, taskId) => trustedMainFrame(event) && downloadQueue.remove(taskId));
+ipcMain.handle('download:locate', (event, taskId, index) => {
+  if (!trustedMainFrame(event) || !Number.isSafeInteger(index) || index < 0) return { success: false, error: '无法定位文件' };
+  const file = downloadQueue.get(taskId)?.artifacts?.[index]?.path;
+  try {
+    if (file && path.isAbsolute(file) && fs.lstatSync(file).isFile()) {
+      shell.showItemInFolder(file);
+      return { success: true };
+    }
+  } catch { /* File may have moved or the drive may be disconnected. */ }
+  return { success: false, error: '原保存位置的文件已移动、删除，或所在的磁盘已断开。' };
+});
+
+ipcMain.handle('download:previewPlaylist', async (event, url, offset) => {
+  if (!trustedMainFrame(event)) return ytdlp.failure('BROWSER_AUTH_INVALID');
+  const controller = new AbortController();
+  browserParses.add(controller);
+  try {
+    const result = await previewPlaylist(url, { ...config, proxy: { ...config.proxy } }, TOOLS, {
+      signal: controller.signal, cookieProvider: browserCookieProvider, offset,
+    });
+    if (result.code === 'SESSION_REAUTH_REQUIRED') browserBridge?.invalidate();
+    return result;
+  } finally { browserParses.delete(controller); }
 });
 
 // ---------- IPC: 工具可用性检测 ----------
@@ -626,11 +496,14 @@ ipcMain.handle('converter:probe', async (event, filePath) => {
 
 // 开始转换
 ipcMain.handle('converter:start', async (event, job) => {
+  if (!trustedMainFrame(event) || typeof job?.input !== 'string') {
+    return { success: false, error: '请选择要转换的本地文件。' };
+  }
   if (!fs.existsSync(TOOLS.ffmpeg)) {
     return { success: false, error: 'ffmpeg 未安装，请将 ffmpeg 放到 resources/ffmpeg/' };
   }
   // 硬件加速跟随配置
-  const jobWithHw = { ...job, hwaccel: job.hwaccel || 'none' };
+  const jobWithHw = { ...job, signal: undefined, hwaccel: job.hwaccel || 'none' };
 
   const result = await converterModule.convertFile(
     TOOLS.ffmpeg,
@@ -697,33 +570,31 @@ ipcMain.handle('rename:preview', (event, dir, op) => {
   return toolsModule.previewRename(dir, op);
 });
 
-ipcMain.handle('rename:apply', (event, dir, op) => {
+ipcMain.handle('rename:apply', (event, dir, op, approvedFiles) => {
+  if (!trustedMainFrame(event) || !Array.isArray(approvedFiles)) return { success: false, error: '请重新预览改名清单。' };
   toolsModule.log('info', `执行重命名: ${dir} (${op.type})`);
-  const result = toolsModule.applyRename(dir, op);
-  toolsModule.log(result.success ? 'info' : 'error', `重命名完成: ${result.renamed} 个文件`);
+  const result = toolsModule.applyRename(dir, op, approvedFiles);
+  toolsModule.log(result.success ? 'info' : 'error', `重命名完成: ${result.renamed || 0} 个文件`);
   return result;
 });
 
 // --- 系统清理 ---
-ipcMain.handle('clean:scan', () => {
-  return toolsModule.scanClean(config.cacheDir);
+ipcMain.handle('clean:scan', event => {
+  if (!trustedMainFrame(event)) return { success: false, error: '无法扫描软件缓存。' };
+  return toolsModule.scanClean(DEFAULT_CONFIG.cacheDir);
 });
 
 ipcMain.handle('clean:run', (event, categories) => {
-  toolsModule.log('info', `执行清理: ${categories.join(', ')}`);
-  const result = toolsModule.runClean(categories, config.cacheDir);
+  if (!trustedMainFrame(event) || !Array.isArray(categories) || !categories.every(id => id === 'cache')) {
+    return { success: false, error: '请选择软件缓存。' };
+  }
+  const result = toolsModule.runClean(categories, DEFAULT_CONFIG.cacheDir);
   toolsModule.log('info', `清理完成，释放 ${toolsModule.formatBytes(result.freed)}`);
   return result;
 });
 
 // --- 诊断 ---
-ipcMain.handle('diagnose:run', () => {
-  const toolPaths = {};
-  for (const [name, p] of Object.entries(TOOLS)) {
-    toolPaths[name] = fs.existsSync(p);
-  }
-  return toolsModule.runDiagnose({ tools: toolPaths, config });
-});
+ipcMain.handle('diagnose:run', () => toolsModule.runDiagnose({ tools: TOOLS, config }));
 
 // 导出日志到桌面
 ipcMain.handle('diagnose:exportLog', async () => {
@@ -783,38 +654,16 @@ ipcMain.handle('floatball:getState', () => {
 
 // 悬浮球控制下载
 ipcMain.handle('download:pauseAll', () => {
-  let n = 0;
-  for (const [id, task] of downloadTasks.entries()) {
-    if (task.status === 'downloading' && task.proc) {
-      task.proc.kill('SIGTERM');
-      task.status = 'paused';
-      n++;
-      if (mainWindow) mainWindow.webContents.send('download:status', { taskId: id, status: 'paused' });
-    }
-  }
-  broadcastFloatballCount();
-  return n;
+  return downloadQueue.pauseAll();
 });
 
 // 获取当前活动下载数
-ipcMain.handle('download:getActiveCount', () => {
-  let active = 0;
-  let paused = 0;
-  for (const task of downloadTasks.values()) {
-    if (task.status === 'downloading' || task.status === 'merging') active++;
-    else if (task.status === 'paused') paused++;
-  }
-  return { active, paused };
-});
+ipcMain.handle('download:getActiveCount', () => downloadQueue.counts());
 
 // 向悬浮球广播下载计数
 function broadcastFloatballCount() {
   if (floatBallWindow && !floatBallWindow.isDestroyed()) {
-    let active = 0;
-    for (const task of downloadTasks.values()) {
-      if (task.status === 'downloading' || task.status === 'merging') active++;
-    }
-    floatBallWindow.webContents.send('download:count', { active });
+    floatBallWindow.webContents.send('download:count', downloadQueue.counts());
   }
 }
 
@@ -856,7 +705,24 @@ ipcMain.handle('license:refreshOnline', async () => {
 app.disableHardwareAcceleration();
 const ownsAppInstance = !app.requestSingleInstanceLock || app.requestSingleInstanceLock();
 if (!ownsAppInstance) app.quit();
-app.on('before-quit', () => { isQuitting = true; });
+let quitReady = false;
+app.on('before-quit', event => {
+  if (quitReady) return;
+  event.preventDefault();
+  if (isQuitting) return;
+  isQuitting = true;
+  const drained = downloadQueue.shutdown();
+  for (const controller of browserParses) controller.abort();
+  browserBridge?.close();
+  converterModule.cancelAll();
+  let timer;
+  const deadline = new Promise(resolve => { timer = setTimeout(resolve, 3500); });
+  Promise.race([drained, deadline]).finally(() => {
+    clearTimeout(timer);
+    quitReady = true;
+    app.quit();
+  });
+});
 app.on('second-instance', showMainWindow);
 if (ownsAppInstance) app.whenReady().then(async () => {
   // app ready 后才能调用 getPath
@@ -883,6 +749,7 @@ if (ownsAppInstance) app.whenReady().then(async () => {
   // 初始化授权与下载计数
   licenseModule.initLicense(path.join(APP_DATA_DIR, 'license.dat'));
   licenseModule.initDailyCounter(path.join(APP_DATA_DIR, 'daily.dat'));
+  downloadQueue.load(path.join(APP_DATA_DIR, 'downloads.json'));
 
   // Use the existing program icon for the notification area.
   try { trayIcon = await app.getFileIcon(process.execPath, { size: 'small' }); }
@@ -900,24 +767,14 @@ if (ownsAppInstance) app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
-  browserBridge?.close();
-  for (const controller of browserParses) controller.abort();
-  // 终止所有下载进程
-  for (const task of downloadTasks.values()) {
-    if (task.proc) task.proc.kill('SIGKILL');
-  }
-  // 终止所有转换进程
-  converterModule.cancelAll();
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
+  if (process.platform !== 'darwin' && !isQuitting) app.quit();
 });
 // Normal quit also removes this process's invocation folders if close callbacks have not run yet.
 app.on('will-quit', () => {
   destroyTray();
   browserBridge?.close();
   for (const controller of browserParses) controller.abort();
-  for (const task of downloadTasks.values()) if (task.proc) task.proc.kill('SIGKILL');
+  downloadQueue.shutdown();
   converterModule.cancelAll();
   ytdlp.cleanupAllContexts();
 });

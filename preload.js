@@ -34,11 +34,15 @@ contextBridge.exposeInMainWorld('api', {
   // 下载管理
   download: {
     start: (opts) => ipcRenderer.invoke('download:start', opts),
+    list: () => ipcRenderer.invoke('download:list'),
     pause: (taskId) => ipcRenderer.invoke('download:pause', taskId),
+    retry: (taskId) => ipcRenderer.invoke('download:retry', taskId),
     remove: (taskId) => ipcRenderer.invoke('download:remove', taskId),
+    locate: (taskId, index) => ipcRenderer.invoke('download:locate', taskId, index),
+    previewPlaylist: (url, offset) => ipcRenderer.invoke('download:previewPlaylist', url, offset),
     pauseAll: () => ipcRenderer.invoke('download:pauseAll'),
     getActiveCount: () => ipcRenderer.invoke('download:getActiveCount'),
-    onProgress: (cb) => ipcRenderer.on('download:progress', (e, data) => cb(data)),
+    onChange: (cb) => ipcRenderer.on('download:change', (e, data) => cb(data)),
     onStatus: (cb) => ipcRenderer.on('download:status', (e, data) => cb(data)),
     onCount: (cb) => ipcRenderer.on('download:count', (e, data) => cb(data)),
   },
@@ -48,7 +52,7 @@ contextBridge.exposeInMainWorld('api', {
     // 批量重命名
     renameChooseDir: () => ipcRenderer.invoke('rename:chooseDir'),
     renamePreview: (dir, op) => ipcRenderer.invoke('rename:preview', dir, op),
-    renameApply: (dir, op) => ipcRenderer.invoke('rename:apply', dir, op),
+    renameApply: (dir, op, files) => ipcRenderer.invoke('rename:apply', dir, op, files),
     // 系统清理
     cleanScan: () => ipcRenderer.invoke('clean:scan'),
     cleanRun: (categories) => ipcRenderer.invoke('clean:run', categories),
