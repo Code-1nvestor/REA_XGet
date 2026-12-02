@@ -1,14 +1,17 @@
 {
   "recordedOn": "2026-10-24",
   "timezone": "Asia/Shanghai",
-  "scope": "Original tool hashes retained from baseline; Node is verified against the official HTTPS release checksum. Binary files are ignored by Git.",
+  "scope": "yt-dlp and Node are pinned to official release digests. FFmpeg and FFprobe retain their baseline hashes. Binary files are ignored by Git.",
   "runtimeVersionCheckPerformed": false,
   "files": [
     {
       "path": "resources/yt-dlp.exe",
-      "bytes": 17880111,
-      "sha256": "33121D192D706E62F684A06F80918E3F3A8BA52AC3A65213B6951C39C7D9F555",
-      "version": "2026.10.21"
+      "bytes": 23627865,
+      "sha256": "622ED48023CAC1DAA52A3BF3A6AC38F03514DE214B5F0FA069389FD0F6D17E5C",
+      "version": "2026.11.23",
+      "source": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
+      "checksumSource": "https://api.github.com/repos/yt-dlp/yt-dlp/releases/tags/2026.11.23",
+      "officialChecksumVerified": true
     },
     {
       "path": "resources/ffmpeg/ffmpeg.exe",
@@ -31,7 +34,7 @@
       "license": "resources/Node-LICENSE.txt"
     }
   ],
-  "updatedOn": "2026-10-25",
+  "updatedOn": "2026-12-02",
   "nodeLicenseSource": "https://raw.githubusercontent.com/nodejs/node/v24.22.1/LICENSE",
   "nodeLicenseSha256": "5888dbb9a1d2b18f2c3e6c5f6af1b39de658372b402a0577b002777f14c62ace"
 }
