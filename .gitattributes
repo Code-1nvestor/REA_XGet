@@ -1,3 +1,5 @@
 # Preserve existing file bytes in the initial baseline, including line endings.
 # A future line-ending migration should be an explicit, separate change.
 * -text
+dist/XGetClone-Setup-*.exe filter=lfs diff=lfs merge=lfs -text
+dist/*/XGetClone-Setup-*.exe filter=lfs diff=lfs merge=lfs -text

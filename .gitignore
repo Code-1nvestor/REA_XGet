@@ -1,6 +1,12 @@
 # Installed dependencies and build output (keep local files, do not commit).
 /node_modules/
-/dist/
+/dist/*
+!/dist/[0-9]*/
+/dist/*/*
+!/dist/XGetClone-Setup-*.exe
+!/dist/XGetClone-Setup-*.exe.blockmap
+!/dist/[0-9]*/XGetClone-Setup-*.exe
+!/dist/[0-9]*/XGetClone-Setup-*.exe.blockmap
 /release/
 /build/
 /coverage/

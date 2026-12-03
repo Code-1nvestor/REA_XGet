@@ -1,0 +1,499 @@
+[
+  {
+    "run": "browser-auth-1.0.3-65ecDl",
+    "report": "result.json",
+    "sourceSha256": "3fd5bf013e83036124e0a014ca8f1fc6bc02f966741f3f2220bdbaddbbfac2fe",
+    "success": true,
+    "fullDecodePassed": true,
+    "ordinaryConfigChanged": false,
+    "nativeHostRegisteredForThisProfile": true
+  },
+  {
+    "run": "format-observe-1.0.11-06593518da5a4e269b25b7e01dfe2b1d",
+    "report": "offline-replay.json",
+    "sourceSha256": "1c9083e19bd11c5632f04f4cbaacf619e290724b7e3cbb374d7a2bd929be823c",
+    "observation": {
+      "before": [
+        {
+          "id": "sb3",
+          "width": 48,
+          "height": 27,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        },
+        {
+          "id": "sb2",
+          "width": 80,
+          "height": 45,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        },
+        {
+          "id": "sb1",
+          "width": 160,
+          "height": 90,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        },
+        {
+          "id": "sb0",
+          "width": 320,
+          "height": 180,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        }
+      ],
+      "after": null,
+      "signals": [
+        "ONLY_IMAGES",
+        "DEFAULT_FORMAT_UNAVAILABLE"
+      ],
+      "otherWarningLines": 0,
+      "defaultSelector": "bestvideo*+bestaudio/best",
+      "exit": 1
+    }
+  },
+  {
+    "run": "format-observe-1.0.11-06593518da5a4e269b25b7e01dfe2b1d",
+    "report": "online-result.json",
+    "sourceSha256": "86eae8558701e206aa0d12947d2ae81c38c85378ca9bce7cabec5910fd8a9450",
+    "observation": {
+      "observedAt": "2026-12-02T14:06:20.733Z",
+      "pid": 17556,
+      "preferMp4": false,
+      "before": [
+        {
+          "id": "sb3",
+          "width": 48,
+          "height": 27,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        },
+        {
+          "id": "sb2",
+          "width": 80,
+          "height": 45,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        },
+        {
+          "id": "sb1",
+          "width": 160,
+          "height": 90,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        },
+        {
+          "id": "sb0",
+          "width": 320,
+          "height": 180,
+          "ext": "mhtml",
+          "protocol": "mhtml",
+          "vcodec": "none",
+          "acodec": "none",
+          "drm": false
+        }
+      ],
+      "after": {
+        "rows": [
+          {
+            "id": "sb3",
+            "width": 48,
+            "height": 27,
+            "ext": "mhtml",
+            "protocol": "mhtml",
+            "vcodec": "none",
+            "acodec": "none",
+            "drm": false
+          },
+          {
+            "id": "sb2",
+            "width": 80,
+            "height": 45,
+            "ext": "mhtml",
+            "protocol": "mhtml",
+            "vcodec": "none",
+            "acodec": "none",
+            "drm": false
+          },
+          {
+            "id": "sb1",
+            "width": 160,
+            "height": 90,
+            "ext": "mhtml",
+            "protocol": "mhtml",
+            "vcodec": "none",
+            "acodec": "none",
+            "drm": false
+          },
+          {
+            "id": "sb0",
+            "width": 320,
+            "height": 180,
+            "ext": "mhtml",
+            "protocol": "mhtml",
+            "vcodec": "none",
+            "acodec": "none",
+            "drm": false
+          }
+        ],
+        "selected": null,
+        "tracks": [],
+        "downloads": []
+      },
+      "signals": [
+        "ONLY_IMAGES",
+        "DEFAULT_FORMAT_UNAVAILABLE",
+        "MISSING_MEDIA_URL",
+        "SABR_MENTIONED",
+        "EXTRACTOR_SKIPPED_FORMATS",
+        "JS_CHALLENGE_FAILED"
+      ],
+      "otherWarningLines": 1,
+      "defaultSelector": "bestvideo*+bestaudio/best",
+      "exit": 0
+    }
+  },
+  {
+    "run": "installed-1.0.4-before-1.0.5",
+    "report": "upgrade-result.json",
+    "sourceSha256": "cca85c5adb166dde3897262788fc94a708ba7f41298930dbf428a0ee9a841009",
+    "Version": "1.0.5",
+    "InstallerExitCode": 0,
+    "BackedUpFiles": 86,
+    "BackupVerified": true,
+    "InstalledBuildFilesMatched": 86,
+    "ConfigAndNativeHostUnchanged": true,
+    "RegisteredVersion": "1.0.5",
+    "AccidentalDirectoryRemoved": true,
+    "Old102DirectoryPresent": false
+  },
+  {
+    "run": "parser-stable-1.0.11-df93637e53f34eedb92718ace5904309",
+    "report": "parse-observation.json",
+    "sourceSha256": "725d8d522f48c954bcdfcb94681b3d87c2802c6153e90e76ed32ab8f2bd999d7",
+    "observation": {
+      "at": "2026-12-02T14:47:57.817Z",
+      "pid": 36656,
+      "exit": 0,
+      "counts": {
+        "videoOnly": 22,
+        "audioOnly": 8,
+        "combined": 7,
+        "noMedia": 4,
+        "missingCodec": 0
+      },
+      "heights": [
+        2160,
+        1440,
+        1080,
+        720,
+        480,
+        360,
+        240,
+        144
+      ],
+      "diagnostics": {
+        "onlyImages": false,
+        "missingMediaUrl": false,
+        "scriptFailure": false
+      }
+    }
+  },
+  {
+    "run": "quality-1.0.2-EksegI",
+    "report": "result.json",
+    "sourceSha256": "ce8db67e1910660b7c47fb474a661e06b8a63953a42f707b48ff3899991c399c",
+    "success": true,
+    "fullDecodePassed": true,
+    "ordinaryUserConfigChanged": false,
+    "cookiesExported": false
+  },
+  {
+    "run": "release-1.0.10-PLg74h",
+    "report": "result.json",
+    "sourceSha256": "cf76b36c76d5be1f7806bda78f603b03032c8be947d71181827360cd5a1e2129",
+    "publicMedia": false,
+    "publicPlaylist": false,
+    "version": "1.0.10",
+    "success": true,
+    "checks": {
+      "browser_layout": {
+        "success": true,
+        "passed": true
+      },
+      "measured_speed_on_screen": {
+        "success": true
+      },
+      "download_and_collision": {
+        "success": true,
+        "outputs": 2,
+        "originalUnchanged": true
+      },
+      "conversion_collision": {
+        "success": true,
+        "originalUnchanged": true
+      },
+      "rename_and_cleanup": {
+        "success": true,
+        "reportedRenameConflicts": 2,
+        "cacheBytesRemoved": 5
+      },
+      "batch_preview": {
+        "success": true,
+        "rows": 3,
+        "disabled": 2
+      },
+      "queue_limit": {
+        "success": true,
+        "concurrent": 1,
+        "waiting": 2
+      },
+      "reopen_history": {
+        "success": true,
+        "completed": 2,
+        "interrupted": 3
+      }
+    }
+  },
+  {
+    "run": "release-1.0.10-YG8UZq",
+    "report": "result.json",
+    "sourceSha256": "b6d2299907cb61b8c151afee2ef9a37ec5d6e8d1d5200643c9d7e7871e8d9bb0",
+    "publicMedia": false,
+    "publicPlaylist": false,
+    "version": "1.0.10",
+    "success": false,
+    "checks": {
+      "browser_layout": {
+        "success": true,
+        "passed": true
+      },
+      "measured_speed_on_screen": {
+        "success": false
+      },
+      "download_and_collision": {
+        "success": true,
+        "outputs": 2,
+        "originalUnchanged": true
+      },
+      "conversion_collision": {
+        "success": true,
+        "originalUnchanged": true
+      },
+      "rename_and_cleanup": {
+        "success": true,
+        "reportedRenameConflicts": 2,
+        "cacheBytesRemoved": 5
+      },
+      "batch_preview": {
+        "success": true,
+        "rows": 3,
+        "disabled": 2
+      },
+      "queue_limit": {
+        "success": true,
+        "concurrent": 1,
+        "waiting": 2
+      }
+    }
+  },
+  {
+    "run": "release-1.0.9-55ockz",
+    "report": "result.json",
+    "sourceSha256": "4f8c503e74528d33f5c16215faafe137ce586c328803e9befe6a34034761bf4b",
+    "publicMedia": false,
+    "publicPlaylist": true,
+    "version": "1.0.9",
+    "success": true,
+    "checks": {
+      "download_and_collision": {
+        "success": true,
+        "outputs": 2,
+        "originalUnchanged": true
+      },
+      "conversion_collision": {
+        "success": true,
+        "originalUnchanged": true
+      },
+      "rename_and_cleanup": {
+        "success": true,
+        "reportedRenameConflicts": 2,
+        "cacheBytesRemoved": 5
+      },
+      "batch_preview": {
+        "success": true,
+        "rows": 3,
+        "disabled": 2
+      },
+      "public_playlist": {
+        "success": true,
+        "entries": 290,
+        "firstPage": 200,
+        "selected": 289,
+        "more": false
+      },
+      "queue_limit": {
+        "success": true,
+        "concurrent": 1,
+        "waiting": 2
+      },
+      "reopen_history": {
+        "success": true,
+        "completed": 2,
+        "interrupted": 3
+      }
+    }
+  },
+  {
+    "run": "release-1.0.9-aM8KGm",
+    "report": "result.json",
+    "sourceSha256": "3fc9496ec0d144925dae77138ed6abc331cebb51721664d1800d5abc96f978ae",
+    "publicMedia": true,
+    "publicPlaylist": false,
+    "version": "1.0.9",
+    "success": true,
+    "checks": {
+      "download_and_collision": {
+        "success": true,
+        "outputs": 1
+      },
+      "rename_and_cleanup": {
+        "success": true,
+        "reportedRenameConflicts": 2,
+        "cacheBytesRemoved": 5
+      },
+      "batch_preview": {
+        "success": true,
+        "rows": 3,
+        "disabled": 2
+      },
+      "reopen_history": {
+        "success": true,
+        "completed": 1,
+        "interrupted": 0
+      }
+    }
+  },
+  {
+    "run": "release-1.0.9-eZJQlz",
+    "report": "result.json",
+    "sourceSha256": "448ca301c93c9a12632cea1f9c3b990d8f6377574aeb9f6e62c735c686d0e218",
+    "publicMedia": false,
+    "publicPlaylist": false,
+    "version": "1.0.9",
+    "success": true,
+    "checks": {
+      "download_and_collision": {
+        "success": true,
+        "outputs": 2,
+        "originalUnchanged": true
+      },
+      "conversion_collision": {
+        "success": true,
+        "originalUnchanged": true
+      },
+      "rename_and_cleanup": {
+        "success": true,
+        "reportedRenameConflicts": 2,
+        "cacheBytesRemoved": 5
+      },
+      "batch_preview": {
+        "success": true,
+        "rows": 3,
+        "disabled": 2
+      },
+      "queue_limit": {
+        "success": true,
+        "concurrent": 1,
+        "waiting": 2
+      },
+      "reopen_history": {
+        "success": true,
+        "completed": 2,
+        "interrupted": 3
+      }
+    }
+  },
+  {
+    "run": "release-1.0.9-lHLCVV",
+    "report": "result.json",
+    "sourceSha256": "345866871e1500aa40fc9dec54c263449a39b9941e68daded00367a0fa3c4f17",
+    "publicMedia": false,
+    "publicPlaylist": false,
+    "version": "1.0.9",
+    "success": true,
+    "checks": {
+      "download_and_collision": {
+        "success": true,
+        "outputs": 2,
+        "originalUnchanged": true
+      },
+      "conversion_collision": {
+        "success": true,
+        "originalUnchanged": true
+      },
+      "rename_and_cleanup": {
+        "success": true,
+        "reportedRenameConflicts": 2,
+        "cacheBytesRemoved": 5
+      },
+      "batch_preview": {
+        "success": true,
+        "rows": 3,
+        "disabled": 2
+      },
+      "queue_limit": {
+        "success": true,
+        "concurrent": 1,
+        "waiting": 2
+      },
+      "reopen_history": {
+        "success": true,
+        "completed": 2,
+        "interrupted": 3
+      }
+    }
+  },
+  {
+    "run": "retire-1.0.2-20261029",
+    "report": "result.json",
+    "sourceSha256": "93a19b0bcf0b72818f5449f2cdc9873e83f26ea1dc828aba8d367901cb87e0b9",
+    "oldDirectoryRemoved": true,
+    "version": "1.0.4",
+    "uninstallerVersion": "1.0.4",
+    "installerCacheUpdated": true,
+    "registryViewsVerified": true,
+    "protectedFilesUnchanged": true,
+    "uninstallerExecuted": false
+  },
+  {
+    "run": "upgrade-daily-1.0.10-20261121",
+    "report": "setup-result.json",
+    "sourceSha256": "0cbd88522b4bbfcd4b58c7b85b62995ff85d6dab620bc4078e8e089070b3b42b",
+    "ExitCode": 0,
+    "Version": "1.0.10.0",
+    "TruncatedPathExists": false
+  }
+]
