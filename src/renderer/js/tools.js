@@ -24,14 +24,22 @@
   // ================= 批量重命名 =================
   const rnState = { dir: null, preview: null };
 
+  function invalidatePreview() {
+    rnState.preview = null;
+    $('#rn-apply').disabled = true;
+    $('#rn-count').textContent = '';
+    $('#rn-list').textContent = '点击「预览」查看改名结果';
+  }
+
+  $('#rn-value').addEventListener('input', invalidatePreview);
+  $('#rn-replace').addEventListener('input', invalidatePreview);
+
   $('#rn-choose').addEventListener('click', async () => {
     const dir = await window.api.tools.renameChooseDir();
     if (dir) {
       rnState.dir = dir;
       $('#rn-dir').value = dir;
-      rnState.preview = null;
-      $('#rn-apply').disabled = true;
-      $('#rn-list').innerHTML = '<div style="color:var(--text-muted);padding:12px;text-align:center;">点击「预览」查看改名结果</div>';
+      invalidatePreview();
     }
   });
 
@@ -46,6 +54,7 @@
 
   // 根据操作类型显示/隐藏"替换为"输入框
   $('#rn-type').addEventListener('change', () => {
+    invalidatePreview();
     const type = $('#rn-type').value;
     $('#rn-replace').style.display = (type === 'replace') ? '' : 'none';
   });
@@ -53,13 +62,20 @@
 
   $('#rn-preview').addEventListener('click', async () => {
     if (!rnState.dir) { showToast('请先选择目录', 'error'); return; }
-    const result = await window.api.tools.renamePreview(rnState.dir, currentOp());
+    invalidatePreview();
+    const dir = rnState.dir;
+    const op = currentOp();
+    const result = await window.api.tools.renamePreview(dir, op);
+    if (dir !== rnState.dir || JSON.stringify(op) !== JSON.stringify(currentOp())) return;
     if (!result.success) { showToast('预览失败: ' + result.error, 'error'); return; }
 
-    rnState.preview = result.files;
+    rnState.preview = { ...op, previewId: result.previewId };
     const changed = result.files.filter((f) => f.changed);
-    $('#rn-count').textContent = `共 ${result.files.length} 个文件，${changed.length} 个将被改名`;
-    $('#rn-apply').disabled = changed.length === 0;
+    const conflicts = changed.filter(f => f.error).length;
+    $('#rn-count').textContent = conflicts
+      ? `${conflicts} 个目标冲突或无效，整批无法执行`
+      : `共 ${result.files.length} 个文件，${changed.length} 个将被改名`;
+    $('#rn-apply').disabled = changed.length === 0 || conflicts > 0;
 
     if (result.files.length === 0) {
       $('#rn-list').innerHTML = '<div style="color:var(--text-muted);padding:12px;text-align:center;">目录为空</div>';
@@ -72,6 +88,7 @@
       return `<div style="padding:2px 0;border-bottom:1px dashed var(--border);">
         <span style="color:var(--text-muted);">${escapeHtml(f.old)}</span>
         <span style="color:${color};"> ${arrow} ${escapeHtml(f.new)}</span>
+        ${f.error ? `<span style="color:var(--danger);">${escapeHtml(f.error)}</span>` : ''}
       </div>`;
     }).join('');
   });
@@ -80,16 +97,14 @@
     if (!rnState.dir || !rnState.preview) return;
     if (!confirm('确定执行重命名？此操作不可逆！')) return;
 
-    const result = await window.api.tools.renameApply(rnState.dir, currentOp());
+    $('#rn-apply').disabled = true;
+    const result = await window.api.tools.renameApply(rnState.dir, rnState.preview);
     if (result.success) {
-      let msg = `已重命名 ${result.renamed} 个文件`;
-      if (result.errors && result.errors.length) {
-        msg += `，${result.errors.length} 个失败`;
-        console.warn(result.errors);
-      }
-      showToast(msg, result.errors && result.errors.length ? 'error' : 'success');
+      showToast(`已重命名 ${result.renamed} 个文件`, 'success');
       $('#rn-preview').click(); // 重新预览
     } else {
+      invalidatePreview();
+      $('#rn-list').textContent = result.error;
       showToast('重命名失败: ' + result.error, 'error');
     }
   });

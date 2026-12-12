@@ -4,7 +4,8 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
+const { publishFile } = require('./file-safety');
 
 // 转换任务表
 const convertTasks = new Map();
@@ -60,44 +61,34 @@ const FORMAT_PRESETS = {
 /**
  * 用 ffprobe 读取媒体信息
  */
-function probeFile(ffprobePath, filePath) {
+function probeFile(ffprobePath, filePath, { signal, timeout = 30000 } = {}) {
   return new Promise((resolve) => {
-    const args = [
-      '-v', 'quiet',
-      '-print_format', 'json',
-      '-show_format',
-      '-show_streams',
-      filePath,
-    ];
-    let stdout = '';
-    let stderr = '';
-    const proc = spawn(ffprobePath, args);
-    proc.stdout.on('data', (d) => { stdout += d.toString(); });
-    proc.stderr.on('data', (d) => { stderr += d.toString(); });
-    proc.on('close', (code) => {
-      if (code !== 0) {
-        resolve({ success: false, error: stderr || 'ffprobe 执行失败' });
-        return;
+    const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', filePath];
+    execFile(ffprobePath, args, { windowsHide: true, timeout, signal, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+      if (error) {
+        const reason = signal?.aborted ? '任务已停止' : error.killed ? 'ffprobe 超时' : 'ffprobe 启动或探测失败';
+        return resolve({ success: false, error: reason });
       }
       try {
         const info = JSON.parse(stdout);
-        const videoStream = (info.streams || []).find((s) => s.codec_type === 'video');
+        const streams = info.streams || [];
+        const video = streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
         resolve({
           success: true,
-          duration: parseFloat(info.format?.duration || 0),
-          size: parseInt(info.format?.size || 0, 10),
-          bitrate: parseInt(info.format?.bit_rate || 0, 10),
-          width: videoStream?.width || 0,
-          height: videoStream?.height || 0,
-          videoCodec: videoStream?.codec_name || '',
-          hasVideo: !!videoStream,
-          hasAudio: (info.streams || []).some((s) => s.codec_type === 'audio'),
+          duration: Number(info.format?.duration) || 0,
+          size: Number(info.format?.size) || 0,
+          bitrate: Number(info.format?.bit_rate) || 0,
+          width: video?.width || 0,
+          height: video?.height || 0,
+          videoCodec: video?.codec_name || '',
+          hasVideo: !!video,
+          hasAudio: streams.some(s => s.codec_type === 'audio'),
         });
-      } catch (e) {
-        resolve({ success: false, error: '解析 ffprobe 输出失败: ' + e.message });
+      } catch {
+        resolve({ success: false, error: '解析 ffprobe 输出失败' });
       }
     });
-  });
+  }).catch(() => ({ success: false, error: 'ffprobe 无法启动' }));
 }
 
 /**
@@ -117,7 +108,7 @@ function buildArgs({ input, output, format, subtitle, subtitleMode, hwaccel }) {
   const preset = FORMAT_PRESETS[format];
   if (!preset) throw new Error('不支持的输出格式: ' + format);
 
-  const args = ['-y'];
+  const args = ['-nostdin', '-n'];
 
   // 硬件加速解码（可选）
   if (hwaccel === 'auto') {
@@ -166,103 +157,77 @@ function buildArgs({ input, output, format, subtitle, subtitleMode, hwaccel }) {
  * 执行单个转换任务
  * @returns {Promise<{success:boolean, output?:string, error?:string}>}
  */
-function convertFile(ffmpegPath, ffprobePath, job, onProgress) {
-  return new Promise(async (resolve) => {
-    const { input, outputDir, format, subtitle, subtitleMode, hwaccel } = job;
+async function convertFile(ffmpegPath, ffprobePath, job, onProgress, signal) {
+  const { input, outputDir, format } = job;
+  const taskId = job.jobId || `conv_${++taskCounter}`;
+  if (convertTasks.has(taskId)) return { success: false, error: '任务正在运行' };
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const task = { cancel };
+  convertTasks.set(taskId, task);
+  signal?.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) cancel();
+  let workDir, output;
+  try {
+    if (!fs.existsSync(input)) throw new Error('源文件不存在');
+    if (!Object.hasOwn(FORMAT_PRESETS, format)) throw new Error('不支持的格式');
+    const probe = await probeFile(ffprobePath, input, { signal: controller.signal });
+    controller.signal.throwIfAborted();
+    if (!probe.success) throw new Error(probe.error);
 
-    if (!fs.existsSync(input)) {
-      resolve({ success: false, error: '源文件不存在: ' + input });
-      return;
-    }
-
-    const preset = FORMAT_PRESETS[format];
-    if (!preset) {
-      resolve({ success: false, error: '不支持的格式: ' + format });
-      return;
-    }
-
-    // 输出路径：同目录或指定目录，同名换扩展名
-    const baseName = path.basename(input, path.extname(input));
     const targetDir = outputDir || path.dirname(input);
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+    const basename = path.parse(input).name;
+    const destination = path.join(targetDir, `${basename}.${format}`);
+    workDir = fs.mkdtempSync(path.join(targetDir, '.xget-convert-'));
+    output = path.join(workDir, 'result.' + format);
+    const args = buildArgs({ ...job, output });
+    await new Promise((resolve, reject) => {
+      const proc = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const stop = () => proc.kill('SIGKILL');
+      controller.signal.addEventListener('abort', stop, { once: true });
+      let stderr = '';
+      proc.stdout.on('data', data => {
+        const match = data.toString().match(/out_time_ms=(\d+)/);
+        if (!match || probe.duration <= 0 || controller.signal.aborted) return;
+        const seconds = Number(match[1]) / 1000000;
+        const percent = Math.min(99, seconds / probe.duration * 100);
+        onProgress?.({ taskId, percent, seconds, duration: probe.duration });
+      });
+      proc.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
+      proc.once('error', reject);
+      proc.once('close', code => {
+        controller.signal.removeEventListener('abort', stop);
+        if (code === 0) resolve();
+        else reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || 'FFmpeg 转换失败'));
+      });
+    });
+    controller.signal.throwIfAborted();
+    const file = await publishFile(output, destination);
+    return { success: true, output: file, taskId };
+  } catch (error) {
+    return { success: false, error: controller.signal.aborted ? '任务已停止' : error.message, taskId };
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    convertTasks.delete(taskId);
+    // Never recursively delete an output directory or any unrelated files.
+    if (output) {
+      try { fs.unlinkSync(output); } catch (e) { if (e.code !== 'ENOENT') console.warn('临时文件未能清理'); }
     }
-    const output = path.join(targetDir, `${baseName}.${preset.ext}`);
-
-    // 读取时长用于进度计算
-    const probe = await probeFile(ffprobePath, input);
-    const duration = probe.success ? probe.duration : 0;
-
-    let args;
-    try {
-      args = buildArgs({ input, output, format, subtitle, subtitleMode, hwaccel });
-    } catch (e) {
-      resolve({ success: false, error: e.message });
-      return;
+    if (workDir) {
+      try { fs.rmdirSync(workDir); } catch { console.warn('转换临时目录未能清理'); }
     }
-
-    const taskId = `conv_${++taskCounter}`;
-    const proc = spawn(ffmpegPath, args);
-    convertTasks.set(taskId, { proc, output });
-
-    let stderrBuf = '';
-
-    proc.stdout.on('data', (data) => {
-      // -progress pipe:1 输出 key=value 行
-      const text = data.toString();
-      const timeMatch = text.match(/out_time_ms=(\d+)/);
-      if (timeMatch && duration > 0) {
-        const seconds = parseInt(timeMatch[1], 10) / 1000000;
-        const percent = Math.min(100, (seconds / duration) * 100);
-        if (onProgress) onProgress({ taskId, percent, seconds, duration });
-      }
-    });
-
-    proc.stderr.on('data', (data) => {
-      stderrBuf += data.toString();
-      if (stderrBuf.length > 8000) stderrBuf = stderrBuf.slice(-4000);
-    });
-
-    proc.on('close', (code) => {
-      convertTasks.delete(taskId);
-      if (code === 0 && fs.existsSync(output)) {
-        resolve({ success: true, output, taskId });
-      } else {
-        // 提取 ffmpeg 最后几行错误信息
-        const lines = stderrBuf.trim().split('\n').filter(Boolean);
-        const errMsg = lines.slice(-3).join(' | ') || `ffmpeg 退出码 ${code}`;
-        resolve({ success: false, error: errMsg, taskId });
-      }
-    });
-
-    proc.on('error', (err) => {
-      convertTasks.delete(taskId);
-      resolve({ success: false, error: err.message });
-    });
-  });
+  }
 }
 
-/**
- * 取消任务
- */
 function cancelTask(taskId) {
   const task = convertTasks.get(taskId);
-  if (task && task.proc) {
-    task.proc.kill('SIGKILL');
-    convertTasks.delete(taskId);
-    return true;
-  }
-  return false;
+  task?.cancel();
+  return !!task;
 }
 
-/**
- * 取消全部任务
- */
 function cancelAll() {
-  for (const [id, task] of convertTasks.entries()) {
-    try { task.proc.kill('SIGKILL'); } catch (e) { /* ignore */ }
-    convertTasks.delete(id);
-  }
+  for (const task of convertTasks.values()) task.cancel();
 }
 
 /**

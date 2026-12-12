@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { createHash } = require('crypto');
 const { execFile, execFileSync } = require('child_process');
 
 // ---------- 运行日志缓冲 ----------
@@ -48,7 +49,7 @@ function listFiles(dir) {
       .filter((e) => e.isFile())
       .map((e) => ({ name: e.name }))
       .sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-    return { success: true, files };
+    return { success: true, files, occupied: entries.map(e => e.name) };
   } catch (e) {
     return { success: false, error: e.message };
   }
@@ -92,50 +93,108 @@ function computeNewName(name, op, index) {
   }
 }
 
-/**
- * 预览重命名结果
- */
-function previewRename(dir, op) {
-  const list = listFiles(dir);
-  if (!list.success) return list;
-
-  const result = list.files.map((f, i) => {
-    const newName = computeNewName(f.name, op, i + 1);
-    return { old: f.name, new: newName, changed: newName !== f.name };
-  });
-  return { success: true, files: result };
+// 即使当前系统区分大小写，也按 Windows 文件名规则保守检查。
+function nameKey(name) {
+  return name.normalize('NFC').toUpperCase();
 }
 
-/**
- * 执行重命名
- */
-function applyRename(dir, op) {
-  const preview = previewRename(dir, op);
-  if (!preview.success) return preview;
+function invalidFilename(name) {
+  return !name || name.length > 255 || /[\x00-\x1f<>:"/\\|?*]|[. ]$/.test(name) ||
+    /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(name);
+}
 
+function fileIdentity(file) {
+  const stat = fs.lstatSync(file, { bigint: true });
+  if (!stat.isFile()) throw new Error('源文件已变更');
+  return [stat.dev, stat.ino, stat.size, stat.mtimeNs].join(':');
+}
+
+function planRename(dir, op) {
+  const list = listFiles(dir);
+  if (!list.success) return list;
+  const occupied = new Set(list.occupied.map(nameKey)); // 包括目录和符号链接
+  const targets = new Map();
+  const changes = [];
+  try {
+    if (op.indexWidth !== undefined && (!Number.isInteger(op.indexWidth) || op.indexWidth < 1 || op.indexWidth > 255)) {
+      throw new Error('数字索引宽度无效');
+    }
+    const files = list.files.map(({ name }, i) => {
+      const target = computeNewName(name, op, i + 1);
+      const row = { old: name, new: target, changed: target !== name };
+      if (!row.changed) return row;
+      const key = nameKey(target);
+      if (invalidFilename(target)) row.error = '目标文件名无效';
+      else if (occupied.has(key)) row.error = '目标已存在';
+      else if (targets.has(key)) row.error = targets.get(key).error = '批次内目标重名';
+      else targets.set(key, row);
+      const source = path.join(dir, name);
+      changes.push({ source, dest: path.join(dir, target), id: fileIdentity(source) });
+      return row;
+    });
+    const previewId = createHash('sha256').update(JSON.stringify(changes)).digest('hex');
+    return { success: true, files, changes, previewId };
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
+}
+
+function previewRename(dir, op) {
+  const { changes, ...preview } = planRename(dir, op);
+  return preview;
+}
+
+function verifyLink({ source, dest, id }) {
+  if (fileIdentity(source) !== id || fileIdentity(dest) !== id) {
+    throw new Error('文件已变更，请检查目录');
+  }
+}
+
+function applyRename(dir, op) {
+  const plan = planRename(dir, op);
   const errors = [];
   let renamed = 0;
-  const changedFiles = preview.files.filter((f) => f.changed);
-
-  // 检测冲突（新名字与已有文件重名）
-  const existing = new Set(preview.files.map((f) => f.old));
-  for (const f of changedFiles) {
-    if (existing.has(f.new) && f.new !== f.old) {
-      errors.push(`${f.old} -> ${f.new}（目标名已存在，跳过）`);
-    }
+  const failed = error => ({ success: false, renamed, errors, error });
+  if (!plan.success) return failed(plan.error);
+  for (const row of plan.files) {
+    if (row.error) errors.push(row.old + ' → ' + row.new + '（' + row.error + '）');
+  }
+  if (errors.length) return failed('整批未执行，' + errors[0]);
+  if (op.previewId !== undefined && op.previewId !== plan.previewId) {
+    return failed('文件或规则已变化，请重新预览');
   }
 
-  for (const f of changedFiles) {
-    if (f.new === f.old) continue;
-    if (existing.has(f.new)) continue; // 冲突已记录，跳过
+  // 先独占创建全部新名字，再删除旧名字。文件系统不支持硬链接时安全失败，
+  // 不退回到会替换已有目标的 renameSync。
+  const linked = [];
+  try {
+    for (const change of plan.changes) {
+      fs.linkSync(change.source, change.dest);
+      linked.push(change);
+      verifyLink(change);
+    }
+  } catch (e) {
+    for (const change of linked) {
+      try {
+        verifyLink(change);
+        fs.unlinkSync(change.dest);
+      } catch {
+        errors.push('请检查新旧文件名：' + path.basename(change.dest));
+      }
+    }
+    return failed('无法安全创建新名称，未删除原文件。' + (errors[0] || e.message));
+  }
+
+  for (const change of linked) {
     try {
-      fs.renameSync(path.join(dir, f.old), path.join(dir, f.new));
+      verifyLink(change);
+      fs.unlinkSync(change.source);
       renamed++;
     } catch (e) {
-      errors.push(`${f.old} -> ${f.new} 失败: ${e.message}`);
+      errors.push(path.basename(change.source) + '：' + e.message);
     }
   }
-
+  if (errors.length) return failed('已改名 ' + renamed + ' 个文件，部分新旧名称可能同时存在。' + errors[0]);
   return { success: true, renamed, errors };
 }
 
