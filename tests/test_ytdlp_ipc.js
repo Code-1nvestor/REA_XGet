@@ -362,6 +362,19 @@ test('collision preserves old media and gives the new media and subtitle the sam
   assert.equal(fs.readFileSync(path.join(h.folder, 'fixture.mp4'), 'utf8'), 'old video');
 });
 
+test('changed download output during probing is never marked complete or published', async t => {
+  const h = harness(t);
+  const old = path.join(h.folder, 'fixture.mp4');
+  fs.writeFileSync(old, 'existing', { flag: 'wx' });
+  vm.runInContext("converterModule.probeFile = async (_, file) => { fs.appendFileSync(file, 'changed'); return { success:true, hasVideo:true, hasAudio:true, height:2160 }; };", h.context);
+  await h.start({ url: 'https://example.com/video' });
+  h.processes[0].child.finish('fixture.mp4');
+  await flush();
+  assert.equal(h.last().code, 'OUTPUT_WRITE_FAILED');
+  assert.deepEqual(fs.readdirSync(h.folder), ['fixture.mp4']);
+  assert.equal(fs.readFileSync(old, 'utf8'), 'existing');
+});
+
 test('automatic, MP3 and only-subtitle requests preserve their own policies', async t => {
   for (const [opts, expected, merger] of [
     [{}, formats.AUTO_SELECTOR, true],

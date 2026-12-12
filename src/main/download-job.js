@@ -124,20 +124,18 @@ function runProcess(spawn, exe, args, options, control) {
   });
 }
 
-function isStagedFile(directory, file) {
-  if (typeof file !== 'string' || !path.isAbsolute(file) || path.dirname(file) !== directory) return false;
-  try {
-    const stat = fs.lstatSync(file);
-    return stat.isFile() && stat.size > 0;
-  } catch { return false; }
+function stagedIdentity(stage, file) {
+  try { return stage.inspect(file); }
+  catch { return null; }
 }
 
 async function verifyArtifacts(request, stage, outputs, control, probe) {
   const directory = stage.directory;
   const files = [];
   if (request.subtitleMode !== 'only-subtitle') {
-    if (outputs.length !== 1 || !isStagedFile(directory, outputs[0])) throw Object.assign(new Error(), { code: 'DOWNLOAD_OUTPUT_INVALID' });
     const file = outputs[0];
+    const identity = outputs.length === 1 && stagedIdentity(stage, file);
+    if (!identity) throw Object.assign(new Error(), { code: 'DOWNLOAD_OUTPUT_INVALID' });
     const audio = request.audioOnly || request.format === 'bestaudio';
     const info = await probe(file, control.signal);
     control.signal.throwIfAborted();
@@ -145,19 +143,28 @@ async function verifyArtifacts(request, stage, outputs, control, probe) {
     if (!info.success || !info.hasAudio || (!audio && !info.hasVideo) || (exactHeight && Number(exactHeight[1]) !== info.height)) {
       throw Object.assign(new Error(), { code: 'DOWNLOAD_OUTPUT_INVALID' });
     }
-    files.push({ path: file, kind: audio ? 'audio' : 'video', height: audio ? undefined : info.height });
+    files.push({ path: file, identity, kind: audio ? 'audio' : 'video', height: audio ? undefined : info.height });
   }
   if (request.subtitleMode !== 'none') {
     for (const name of fs.readdirSync(directory)) {
       const file = path.join(directory, name);
-      if (SUBTITLE_EXTENSIONS.has(path.extname(name).slice(1).toLowerCase()) && isStagedFile(directory, file)) {
-        files.push({ path: file, kind: 'subtitle' });
-      }
+      if (!SUBTITLE_EXTENSIONS.has(path.extname(name).slice(1).toLowerCase())) continue;
+      const identity = stagedIdentity(stage, file);
+      if (identity) files.push({ path: file, identity, kind: 'subtitle' });
     }
   }
   if (!files.length) throw Object.assign(new Error(), { code: 'SUBTITLE_UNAVAILABLE' });
   const media = files.find(file => file.kind !== 'subtitle');
-  const published = stage.publish(files.map(file => file.path), { groupBase: media && path.parse(media.path).name });
+  control.signal.throwIfAborted();
+  let published;
+  try {
+    published = stage.publish(files.map(file => file.path), {
+      groupBase: media && path.parse(media.path).name,
+      identities: files.map(file => file.identity),
+    });
+  } catch (error) {
+    throw Object.assign(new Error('无法安全保存下载成品', { cause: error }), { code: 'OUTPUT_WRITE_FAILED' });
+  }
   return {
     success: true,
     artifacts: files.map(({ kind, height }, index) => ({ path: published[index], kind, height, format: path.extname(published[index]).slice(1).toUpperCase() })),
@@ -213,7 +220,7 @@ function createDownloadRunner({ ytdlp, tools, spawn, createOutputStage, probe, l
     } catch (error) {
       if (signal.aborted) throw error;
       const outputCode = ['DOWNLOAD_OUTPUT_INVALID', 'SUBTITLE_UNAVAILABLE', 'OUTPUT_WRITE_FAILED'].includes(error.code);
-      const reason = diagnosticReason(error);
+      const reason = diagnosticReason(error.cause || error);
       const result = outputCode ? ytdlp.failure(error.code)
         : ['FILE_PERMISSION', 'DISK_FULL'].includes(reason) ? ytdlp.failure('OUTPUT_WRITE_FAILED') : ytdlp.classifyError(error, '', config);
       return report(result, reason);
