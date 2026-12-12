@@ -8,13 +8,12 @@
   function $(sel) { return document.querySelector(sel); }
 
   const listEl = $('#conv-list');
-  const emptyEl = $('#conv-empty');
+  const api = window.api.converter;
 
   const state = {
     items: [],
     outputDir: '',
-    running: false,
-    seq: 0,
+    removed: new Set(),
   };
 
   // ---------- 工具函数 ----------
@@ -36,7 +35,10 @@
   }
 
   function statusText(s) {
-    return { pending: '待转换', converting: '转换中', completed: '已完成', failed: '失败' }[s] || s;
+    return {
+      pending: '待转换', waiting: '等待中', converting: '转换中', checking: '校验中',
+      paused: '已暂停', completed: '已完成', failed: '失败',
+    }[s] || s;
   }
 
   function showToast(msg, type) {
@@ -49,6 +51,7 @@
 
   // ---------- 导入 ----------
   async function addPaths(paths) {
+    const added = [];
     for (const p of paths) {
       const fullPath = typeof p === 'string' ? p : p.path;
       const name = typeof p === 'string' ? fullPath.split(/[\\/]/).pop() : p.name;
@@ -56,7 +59,7 @@
       if (state.items.some((it) => it.path === fullPath)) continue;
 
       const item = {
-        id: 'item_' + (++state.seq),
+        id: crypto.randomUUID(),
         path: fullPath,
         name,
         size: typeof p === 'object' && p.size ? p.size : 0,
@@ -70,18 +73,20 @@
         output: '',
       };
       state.items.push(item);
-      render();
-
-      // 异步探测媒体信息
-      window.api.converter.probe(fullPath).then((info) => {
-        if (info && info.success) {
-          item.duration = info.duration;
-          item.width = info.width;
-          item.height = info.height;
-          if (!item.size) item.size = info.size;
-          render();
-        }
-      });
+      added.push(item);
+    }
+    render();
+    // 导入文件夹时逐个探测，避免为每个文件同时启动一个 FFprobe。
+    for (const item of added) {
+      if (!state.items.includes(item) || item.status !== 'pending') continue;
+      const info = await api.probe(item.path).catch(() => null);
+      if (info?.success) {
+        item.duration = info.duration;
+        item.width = info.width;
+        item.height = info.height;
+        if (!item.size) item.size = info.size;
+        updateRow(item);
+      }
     }
   }
 
@@ -93,7 +98,7 @@
   $('#conv-add-folder').addEventListener('click', async () => {
     const files = await window.api.converter.addFolder();
     if (files && files.length) {
-      await addPaths(files);
+      addPaths(files);
       showToast(`已导入 ${files.length} 个视频文件`, 'success');
     } else {
       showToast('目录中没有找到视频文件');
@@ -144,143 +149,174 @@
     row.innerHTML = `
       <div class="conv-file-icon">${item.status === 'completed' ? '✅' : item.status === 'failed' ? '⚠️' : '🎞'}</div>
       <div class="conv-info">
-        <div class="conv-name" title="${escapeHtml(item.path)}">${escapeHtml(item.name)}</div>
-        <div class="conv-meta">
-          <span>${escapeHtml(metaParts.join(' · '))}</span>
-          ${item.error ? `<span style="color:var(--danger);">${escapeHtml(item.error.slice(0, 80))}</span>` : ''}
-        </div>
-        <div class="conv-progress">
-          <div class="conv-progress-fill ${item.status}" style="width:${item.progress}%"></div>
-        </div>
+        <div class="conv-name"></div>
+        <div class="conv-meta"><span></span></div>
+        <div class="conv-progress"><div class="conv-progress-fill"></div></div>
       </div>
       <div class="conv-actions">
-        <span class="conv-status ${item.status}">${statusText(item.status)}${item.status === 'converting' ? ' ' + item.progress.toFixed(0) + '%' : ''}</span>
-        <button class="btn-default btn-small" data-act="subtitle">${item.subtitle ? '换字幕' : '字幕'}</button>
+        <span class="conv-status"></span>
+        ${!item.taskId && !item.submitting ? `<button class="btn-default btn-small" data-act="subtitle">${item.subtitle ? '换字幕' : '字幕'}</button>` : ''}
+        ${item.taskId && ['waiting', 'converting', 'checking'].includes(item.status) ? '<button class="btn-default btn-small" data-act="pause">暂停</button>' : ''}
+        ${item.status === 'paused' ? '<button class="btn-success btn-small" data-act="resume">恢复</button>' : ''}
+        ${item.status === 'failed' ? '<button class="btn-success btn-small" data-act="retry">重试</button>' : ''}
         ${item.status === 'completed' ? '<button class="btn-default btn-small" data-act="open">打开</button>' : ''}
-        <button class="btn-danger btn-small" data-act="remove">移除</button>
+        <button class="btn-danger btn-small" data-act="remove" ${item.submitting ? 'disabled' : ''}>移除</button>
       </div>
     `;
 
-    row.querySelectorAll('button[data-act]').forEach((btn) => {
+    const name = row.querySelector('.conv-name');
+    name.title = item.path;
+    name.textContent = item.name;
+    row.querySelector('.conv-meta span').textContent = metaParts.join(' · ');
+    if (item.error) {
+      const error = document.createElement('span');
+      error.style.color = 'var(--danger)';
+      error.textContent = item.error.slice(0, 80);
+      error.title = item.error;
+      row.querySelector('.conv-meta').appendChild(error);
+    }
+    const badge = row.querySelector('.conv-status');
+    badge.classList.add(item.status);
+    badge.textContent = statusText(item.status) + (item.status === 'converting' ? ' ' + item.progress.toFixed(0) + '%' : '');
+    const fill = row.querySelector('.conv-progress-fill');
+    fill.classList.add(item.status);
+    fill.style.width = item.progress + '%';
+
+    row.querySelectorAll('button[data-act]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const act = btn.dataset.act;
-        if (act === 'subtitle') {
-          const sub = await window.api.converter.chooseSubtitle();
-          if (sub) {
-            item.subtitle = sub;
+        btn.disabled = true;
+        try {
+          if (act === 'subtitle') {
+            const sub = await api.chooseSubtitle();
+            if (sub && !item.taskId && !item.submitting) {
+              item.subtitle = sub;
+              updateRow(item);
+            }
+          } else if (act === 'remove') {
+            if (item.taskId && !await api.remove(item.taskId)) return;
+            if (item.taskId) state.removed.add(item.taskId);
+            state.items = state.items.filter(it => it !== item);
             render();
+          } else if (act === 'open') {
+            await api.openOutput(item.outputDir || item.path.replace(/[^\\/]+$/, ''));
+          } else if (act === 'retry' && !item.taskId) {
+            await submit(item);
+          } else {
+            await api[act](item.taskId);
           }
-        } else if (act === 'remove') {
-          if (item.status === 'converting') {
-            showToast('正在转换中，请先停止', 'error');
-            return;
-          }
-          state.items = state.items.filter((it) => it.id !== item.id);
-          render();
-        } else if (act === 'open') {
-          const dir = state.outputDir || item.path.replace(/[\\/][^\\/]+$/, '');
-          await window.api.converter.openOutput(dir);
-        }
+        } catch {
+          showToast('转换操作失败，请重试', 'error');
+        } finally { btn.disabled = false; }
       });
     });
 
     return row;
   }
 
-  function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = String(text || '');
-    return div.innerHTML;
+  function rowFor(item) {
+    return listEl.querySelector(`.conv-item[data-id="${CSS.escape(item.id)}"]`);
+  }
+
+  function updateRow(item) {
+    rowFor(item)?.replaceWith(createRow(item));
   }
 
   // ---------- 转换队列 ----------
-  async function convertOne(item) {
-    item.status = 'converting';
-    item.progress = 0;
+  function applyTask(task) {
+    const { taskId, options, revision, status, progress } = task;
+    if (state.removed.has(taskId)) return;
+    let item = state.items.find(it => it.taskId === taskId || it.id === options.jobId);
+    if (item && item.revision >= revision) return;
+    if (!item) {
+      item = { id: options.jobId, path: options.input, name: options.input.split(/[\\/]/).pop() };
+      state.items.push(item);
+    }
+    Object.assign(item, {
+      taskId, revision, status, progress,
+      subtitle: options.subtitle, outputDir: options.outputDir,
+      output: task.output, error: task.error || '', submitting: false,
+    });
+    return item;
+  }
+
+  async function submit(item) {
+    if (item.submitting) return;
+    if (item.taskId) {
+      if (item.status === 'paused') return api.resume(item.taskId);
+      if (item.status === 'failed') return api.retry(item.taskId);
+      return;
+    }
+    item.submitting = true;
+    item.status = 'waiting';
     item.error = '';
-    render();
-
-    const format = $('#conv-format').value;
-    const subtitleMode = $('#conv-sub-mode').value;
-    const hwaccel = $('#conv-hwaccel').checked ? 'auto' : 'none';
-
-    const result = await window.api.converter.start({
+    updateRow(item);
+    const result = await api.start({
       jobId: item.id,
       input: item.path,
       outputDir: state.outputDir,
-      format,
+      format: $('#conv-format').value,
       subtitle: item.subtitle,
-      subtitleMode,
-      hwaccel,
-    });
-
-    if (result.success) {
-      item.status = 'completed';
-      item.progress = 100;
-      item.output = result.output || '';
-    } else {
+      subtitleMode: $('#conv-sub-mode').value,
+      hwaccel: $('#conv-hwaccel').checked ? 'auto' : 'none',
+    }).catch(() => ({ error: '转换请求未完成' }));
+    item.submitting = false;
+    if (result.success) applyTask(result.task);
+    else if (!item.taskId) {
       item.status = 'failed';
       item.error = result.error || '转换失败';
     }
-    render();
-    return result.success;
+    updateRow(item);
   }
 
   $('#conv-start-all').addEventListener('click', async () => {
-    if (state.running) {
-      showToast('已有任务正在转换中');
-      return;
-    }
-    const pending = state.items.filter((it) => it.status !== 'completed');
-    if (pending.length === 0) {
+    const pending = state.items.filter(it => ['pending', 'paused', 'failed'].includes(it.status));
+    if (!pending.length) {
       showToast('没有待转换的文件');
       return;
     }
-
-    // 格式与字幕模式校验
-    const format = $('#conv-format').value;
-    const subtitleMode = $('#conv-sub-mode').value;
-    if (format === 'avi' && subtitleMode === 'soft') {
+    if ($('#conv-format').value === 'avi' && $('#conv-sub-mode').value === 'soft') {
       showToast('AVI 不支持软字幕，将按无字幕处理', 'error');
     }
-
-    state.running = true;
+    // 立即交给主进程排队；恢复、重试复用首次提交的参数。
     $('#conv-start-all').disabled = true;
-
-    let ok = 0;
-    let fail = 0;
-    // 顺序转换，避免 CPU 过载
-    for (const item of pending) {
-      if (!state.running) break; // 用户点了停止
-      const success = await convertOne(item);
-      if (success) ok++; else fail++;
-    }
-
-    state.running = false;
-    $('#conv-start-all').disabled = false;
-    showToast(`转换完成：成功 ${ok} 个，失败 ${fail} 个`, fail ? 'error' : 'success');
+    try {
+      await Promise.all(pending.map(submit));
+    } catch {
+      showToast('部分任务提交失败，请重试', 'error');
+    } finally { $('#conv-start-all').disabled = false; }
   });
 
   $('#conv-stop-all').addEventListener('click', async () => {
-    state.running = false;
-    await window.api.converter.cancelAll();
-    state.items.forEach((it) => {
-      if (it.status === 'converting') {
-        it.status = 'failed';
-        it.error = '用户已停止';
-      }
-    });
-    render();
-    showToast('已停止所有转换');
+    try {
+      await api.cancelAll();
+      showToast('已暂停所有转换');
+    } catch {
+      showToast('暂停失败，请重试', 'error');
+    }
   });
 
-  // ---------- 进度监听 ----------
-  window.api.converter.onProgress((data) => {
-    const item = state.items.find((it) => it.id === data.jobId);
+  api.onStatus(task => {
+    const item = applyTask(task);
     if (!item) return;
+    if (rowFor(item)) updateRow(item);
+    else render();
+    if (task.status === 'failed') showToast(item.name + ' 转换失败', 'error');
+    if (task.status === 'completed') showToast('转换完成：' + item.name, 'success');
+  });
+
+  api.list().then(tasks => {
+    tasks.forEach(applyTask);
+    render();
+  }).catch(() => showToast('无法恢复转换列表', 'error'));
+
+  // ---------- 进度监听 ----------
+  api.onProgress((data) => {
+    const item = state.items.find(it => it.taskId === data.taskId);
+    if (!item || item.status !== 'converting') return;
     item.progress = data.percent || 0;
     // 只更新进度条，避免整表重绘造成闪烁
-    const row = listEl.querySelector(`.conv-item[data-id="${item.id}"]`);
+    const row = rowFor(item);
     if (row) {
       const fill = row.querySelector('.conv-progress-fill');
       const badge = row.querySelector('.conv-status');

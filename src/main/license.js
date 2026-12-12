@@ -352,6 +352,7 @@ function persistDailyCounter() {
 }
 
 function getDailyCount() {
+  if (dailyCounter.date !== todayStr()) dailyCounter = { date: todayStr(), count: 0 };
   return dailyCounter.count;
 }
 
@@ -376,7 +377,7 @@ function canDownload(opts = {}) {
     return { allowed: true };
   }
   // 免费版：每日下载次数限制
-  if (dailyCounter.count >= FREE_LIMITS.dailyDownloads) {
+  if (getDailyCount() >= FREE_LIMITS.dailyDownloads) {
     return {
       allowed: false,
       reason: `免费版每日限下载 ${FREE_LIMITS.dailyDownloads} 个视频，已用完，请升级专业版`,

@@ -4,6 +4,17 @@
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
+function taskControls(kind) {
+  return {
+    list: () => ipcRenderer.invoke(kind + ':list'),
+    pause: id => ipcRenderer.invoke(kind + ':pause', id),
+    resume: id => ipcRenderer.invoke(kind + ':resume', id),
+    retry: id => ipcRenderer.invoke(kind + ':retry', id),
+    remove: id => ipcRenderer.invoke(kind + ':remove', id),
+    onStatus: cb => { ipcRenderer.on(kind + ':status', (e, data) => cb(data)); },
+  };
+}
+
 contextBridge.exposeInMainWorld('api', {
   // 配置
   config: {
@@ -27,13 +38,11 @@ contextBridge.exposeInMainWorld('api', {
   },
   // 下载管理
   download: {
+    ...taskControls('download'),
     start: (opts) => ipcRenderer.invoke('download:start', opts),
-    pause: (taskId) => ipcRenderer.invoke('download:pause', taskId),
-    remove: (taskId) => ipcRenderer.invoke('download:remove', taskId),
     pauseAll: () => ipcRenderer.invoke('download:pauseAll'),
     getActiveCount: () => ipcRenderer.invoke('download:getActiveCount'),
     onProgress: (cb) => ipcRenderer.on('download:progress', (e, data) => cb(data)),
-    onStatus: (cb) => ipcRenderer.on('download:status', (e, data) => cb(data)),
     onCount: (cb) => ipcRenderer.on('download:count', (e, data) => cb(data)),
   },
   // 工具检测 + 辅助工具
@@ -62,6 +71,7 @@ contextBridge.exposeInMainWorld('api', {
   getSystemProxy: () => ipcRenderer.invoke('proxy:getSystem'),
   // 视频转换器
   converter: {
+    ...taskControls('converter'),
     addFiles: () => ipcRenderer.invoke('converter:addFiles'),
     addFolder: () => ipcRenderer.invoke('converter:addFolder'),
     chooseSubtitle: () => ipcRenderer.invoke('converter:chooseSubtitle'),

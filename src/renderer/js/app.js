@@ -8,7 +8,8 @@
   // ===== 状态管理 =====
   const state = {
     config: null,
-    downloads: [],      // { id, url, title, thumb, duration, status, progress, format, taskId }
+    downloads: [],
+    removed: new Set(),
     isParsing: false,
     parseResult: null,  // 当前解析结果
     selectedFormat: null,
@@ -57,7 +58,7 @@
   function formatStatus(status) {
     const map = {
       waiting: '等待中', analyzing: '分析中', downloading: '下载中',
-      merging: '合并中', completed: '已完成', failed: '失败', paused: '已暂停',
+      merging: '合并中', checking: '校验中', completed: '已完成', failed: '失败', paused: '已暂停',
     };
     return map[status] || status;
   }
@@ -287,8 +288,7 @@
 
     // 一键下载模式：直接按预设参数下载，跳过解析弹窗
     if (state.oneClick.enabled) {
-      startOneClickDownload(url);
-      return;
+      return startOneClickDownload(url);
     }
 
     state.isParsing = true;
@@ -324,15 +324,18 @@
     // 视频信息
     const videoDiv = document.createElement('div');
     videoDiv.className = 'parse-video-info';
-    const thumb = info.thumbnail ? `<img src="${info.thumbnail}" onerror="this.style.display='none'">` : '<div style="width:160px;height:90px;background:var(--bg-tertiary);border-radius:4px;"></div>';
     videoDiv.innerHTML = `
-      ${thumb}
       <div class="info">
-        <div class="title">${escapeHtml(info.title || '未知标题')}</div>
-        <div class="meta">时长: ${formatDuration(info.duration)} | 上传者: ${escapeHtml(info.uploader || '--')}</div>
-        <div class="meta">站点: ${escapeHtml(info.extractor_key || info.extractor || '--')}</div>
+        <div class="title"></div>
+        <div class="meta"></div>
+        <div class="meta"></div>
       </div>
     `;
+    videoDiv.prepend(thumbnail(info.thumbnail));
+    videoDiv.querySelector('.title').textContent = info.title || '未知标题';
+    const [details, site] = videoDiv.querySelectorAll('.meta');
+    details.textContent = `时长: ${formatDuration(info.duration)} | 上传者: ${info.uploader || '--'}`;
+    site.textContent = '站点: ' + (info.extractor_key || info.extractor || '--');
     content.appendChild(videoDiv);
 
     // 格式选择
@@ -369,6 +372,7 @@
     formatDiv.appendChild(subLabel);
 
     const subSelect = document.createElement('select');
+    subSelect.id = 'parse-subtitle';
     subSelect.style.width = '100%';
     subSelect.style.marginBottom = '12px';
     const subOpts = [
@@ -398,10 +402,33 @@
     return window.XGetFormats.optionsForInfo(info);
   }
 
-  function escapeHtml(text) {
-    const div = document.createElement('div');
-    div.textContent = String(text || '');
-    return div.innerHTML;
+  function safeThumbnailUrl(value) {
+    if (!value) return '';
+    try {
+      const url = new URL(value);
+      if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch { /* 缩略图可缺省 */ }
+    return '';
+  }
+
+  function thumbnail(value, inList = false) {
+    const fallback = document.createElement('div');
+    if (inList) {
+      fallback.className = 'dl-thumb';
+      fallback.style.cssText = 'display:flex;align-items:center;justify-content:center';
+      fallback.textContent = '📹';
+    } else {
+      fallback.style.cssText = 'width:160px;height:90px;background:var(--bg-tertiary);border-radius:4px';
+    }
+    const src = safeThumbnailUrl(value);
+    if (!src) return fallback;
+    const image = document.createElement('img');
+    if (inList) image.className = 'dl-thumb';
+    image.alt = '';
+    image.referrerPolicy = 'no-referrer';
+    image.addEventListener('error', () => image.replaceWith(fallback), { once: true });
+    image.src = src;
+    return image;
   }
 
   // ===== 解析弹窗操作 =====
@@ -418,56 +445,41 @@
   $('#parse-download').addEventListener('click', async () => {
     if (!state.parseResult) return;
     const { url, info } = state.parseResult;
+    const subtitleLang = $('#parse-subtitle').value;
     $('#parse-modal').classList.remove('show');
     await startDownload(url, {
       title: info.title || url,
       thumb: info.thumbnail || '',
       duration: info.duration || 0,
       format: state.selectedFormat || 'best',
+      subtitleMode: subtitleLang ? 'subtitle' : 'none',
+      subtitleLang,
     });
   });
 
   // ===== 通用下载启动（供解析弹窗/一键下载/批量下载复用） =====
   async function startDownload(url, opts = {}) {
-    const dlItem = {
-      id: 'dl_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+    const options = {
       url,
       title: opts.title || url,
-      thumb: opts.thumb || '',
-      duration: opts.duration || 0,
-      status: 'waiting',
-      progress: 0,
+      thumb: safeThumbnailUrl(opts.thumb),
+      duration: Number(opts.duration) || 0,
       format: opts.format || 'best',
-      taskId: null,
-    };
-    state.downloads.unshift(dlItem);
-    renderDownloadList();
-
-    const result = await window.api.download.start({
-      url,
-      format: opts.format,
       audioOnly: opts.audioOnly || false,
       subtitleMode: opts.subtitleMode || 'none',
       subtitleLang: opts.subtitleLang || 'zh',
       embedThumbnail: opts.embedThumbnail || false,
       playlistIndex: opts.playlistIndex || false,
-    });
-
+    };
+    const result = await window.api.download.start(options).catch(() => ({
+      success: false, code: 'APP_REQUEST_FAILED', error: '下载请求未完成',
+    }));
     if (result.success) {
-      dlItem.taskId = result.taskId;
-      dlItem.status = 'downloading';
-      renderDownloadList();
-      showToast('下载已开始: ' + dlItem.title, 'success');
-      // 下载成功后刷新授权信息（每日计数可能变化）
+      if (applyDownload(result.task)) renderDownloadList();
       refreshLicenseUI();
     } else {
-      dlItem.status = 'failed';
-      renderDownloadList();
       showOperationError(result, '下载启动失败');
-      // 授权被拦截时，引导去设置页
-      if (result.licenseBlocked) {
-        setTimeout(() => { if (window.openSettings) window.openSettings(); }, 600);
-      }
+      if (result.licenseBlocked) setTimeout(openSettings, 600);
     }
     return result;
   }
@@ -475,7 +487,7 @@
   // ===== 一键下载 =====
   function startOneClickDownload(url) {
     const oc = state.oneClick;
-    startDownload(url, {
+    const pending = startDownload(url, {
       format: oc.format === 'mp3' ? null : window.XGetFormats.normalizeSelector(oc.quality),
       audioOnly: oc.format === 'mp3',
       subtitleMode: oc.subtitleMode,
@@ -484,6 +496,7 @@
       playlistIndex: oc.playlistIndex,
     });
     $('#url-input').value = '';
+    return pending;
   }
 
   // 一键下载开关
@@ -562,48 +575,44 @@
     $('#batch-modal').classList.remove('show');
     $('#batch-input').value = '';
 
-    // 按顺序逐个启动下载
-    let started = 0;
-    urls.forEach((u, i) => {
-      // 轻微错开，避免同时大量解析
-      setTimeout(() => {
-        if (state.oneClick.enabled) {
-          startOneClickDownload(u);
-        } else {
-          // 批量模式下用一键预设（若未开启则用默认 best）
-          startDownload(u, { format: 'best' });
-        }
-        started++;
-      }, i * 150);
-    });
-    showToast(`已加入 ${urls.length} 个下载任务`, 'success');
+    // 由主进程排队和限流，避免点“全部暂停”后还有定时器继续提交。
+    for (const url of urls) {
+      if (state.oneClick.enabled) startOneClickDownload(url);
+      else startDownload(url);
+    }
+    showToast(`已提交 ${urls.length} 个下载任务`, 'success');
   });
 
-  // 暴露给工具包/浏览器等模块
   window.xgetStartDownload = startDownload;
   window.xgetOneClickDownload = startOneClickDownload;
-  window.api.download.onProgress((data) => {
-    const item = state.downloads.find((d) => d.taskId === data.taskId);
-    if (item) {
-      item.progress = data.percent;
-      updateDownloadItem(item);
-    }
+
+  // start/list 的响应可能比状态事件晚到，主进程的修订号决定顺序。
+  function applyDownload(task) {
+    if (state.removed.has(task.taskId)) return false;
+    const item = state.downloads.find(d => d.taskId === task.taskId);
+    if (item && item.revision >= task.revision) return false;
+    if (item) Object.assign(item, { error: '' }, task);
+    else state.downloads.unshift({ ...task });
+    return true;
+  }
+
+  window.api.download.onProgress(({ taskId, percent }) => {
+    const item = state.downloads.find(d => d.taskId === taskId);
+    if (!item || !['downloading', 'merging'].includes(item.status)) return;
+    item.progress = percent;
+    const row = $(`.dl-item[data-id="${CSS.escape(taskId)}"]`);
+    if (!row) return;
+    row.querySelector('.dl-progress-fill').style.width = percent + '%';
+    row.querySelector('.dl-percent').textContent = percent.toFixed(1) + '%';
   });
 
-  window.api.download.onStatus((data) => {
-    const item = state.downloads.find((d) => d.taskId === data.taskId);
-    if (item) {
-      item.status = data.status;
-      if (data.status === 'completed') {
-        item.progress = 100;
-      }
-      updateDownloadItem(item);
-      updateStats();
-      if (data.status === 'completed' && state.config?.playSound) {
-        showToast('下载完成: ' + item.title, 'success');
-      } else if (data.status === 'failed') {
-        showOperationError(data, '下载失败');
-      }
+  window.api.download.onStatus(task => {
+    if (!applyDownload(task)) return;
+    renderDownloadList();
+    if (task.status === 'completed' && state.config?.playSound) {
+      showToast('下载完成: ' + task.options.title, 'success');
+    } else if (task.status === 'failed') {
+      showOperationError(task, '下载失败');
     }
   });
 
@@ -626,7 +635,7 @@
 
     // 进行中的任务
     const active = state.downloads.filter((d) =>
-      ['waiting', 'analyzing', 'downloading', 'merging', 'paused'].includes(d.status)
+      ['waiting', 'analyzing', 'downloading', 'merging', 'checking', 'paused'].includes(d.status)
     );
     const finished = state.downloads.filter((d) =>
       ['completed', 'failed'].includes(d.status)
@@ -643,7 +652,7 @@
     if (finished.length > 0) {
       const title = document.createElement('div');
       title.className = 'dl-section-title';
-      title.textContent = '已完成';
+      title.textContent = '已结束';
       list.appendChild(title);
       finished.forEach((item) => list.appendChild(createDownloadItem(item)));
     }
@@ -654,67 +663,65 @@
   function createDownloadItem(item) {
     const div = document.createElement('div');
     div.className = 'dl-item';
-    div.dataset.id = item.id;
-
-    const thumbHtml = item.thumb
-      ? `<img class="dl-thumb" src="${item.thumb}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`
-      : `<div class="dl-thumb" style="display:flex;align-items:center;justify-content:center;">📹</div>`;
-
+    const { taskId, options, status, progress } = item;
+    div.dataset.id = taskId;
     div.innerHTML = `
-      ${thumbHtml}
       <div class="dl-info">
-        <div class="dl-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>
+        <div class="dl-title"></div>
         <div class="dl-meta">
-          <span>⏱ ${formatDuration(item.duration)}</span>
-          <span class="dl-status ${item.status}">${formatStatus(item.status)}</span>
-          ${item.progress > 0 && item.progress < 100 ? `<span>${item.progress.toFixed(1)}%</span>` : ''}
+          <span>⏱ ${formatDuration(options.duration)}</span>
+          <span class="dl-status"></span>
+          <span class="dl-percent"></span>
         </div>
-        <div class="dl-progress-bar">
-          <div class="dl-progress-fill ${item.status}" style="width:${item.progress}%"></div>
-        </div>
+        <div class="dl-progress-bar"><div class="dl-progress-fill"></div></div>
         <div class="dl-actions">
-          ${item.status === 'downloading' ? `<button class="btn-default btn-small" data-action="pause">暂停</button>` : ''}
-          ${item.status === 'paused' ? `<button class="btn-success btn-small" data-action="resume">恢复</button>` : ''}
-          ${item.status === 'completed' ? `<button class="btn-default btn-small" data-action="open">打开目录</button>` : ''}
+          ${['waiting', 'downloading', 'merging', 'checking'].includes(status) ? '<button class="btn-default btn-small" data-action="pause">暂停</button>' : ''}
+          ${status === 'paused' ? '<button class="btn-success btn-small" data-action="resume">恢复</button>' : ''}
+          ${status === 'failed' ? '<button class="btn-success btn-small" data-action="retry">重试</button>' : ''}
+          ${status === 'completed' ? '<button class="btn-default btn-small" data-action="open">打开目录</button>' : ''}
           <button class="btn-danger btn-small" data-action="remove">移除</button>
         </div>
       </div>
     `;
-
-    // 操作按钮事件
-    div.querySelectorAll('button[data-action]').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
-        e.stopPropagation();
+    div.prepend(thumbnail(options.thumb, true));
+    const title = div.querySelector('.dl-title');
+    title.title = title.textContent = options.title || options.url;
+    const badge = div.querySelector('.dl-status');
+    badge.classList.add(status);
+    badge.textContent = formatStatus(status);
+    badge.title = item.error || '';
+    const fill = div.querySelector('.dl-progress-fill');
+    fill.classList.add(status);
+    fill.style.width = progress + '%';
+    if (progress > 0 && progress < 100) {
+      div.querySelector('.dl-percent').textContent = progress.toFixed(1) + '%';
+    }
+    div.querySelectorAll('button[data-action]').forEach(btn => {
+      btn.addEventListener('click', async () => {
         const action = btn.dataset.action;
-        if (action === 'pause') {
-          await window.api.download.pause(item.taskId);
-          item.status = 'paused';
-          updateDownloadItem(item);
-        } else if (action === 'remove') {
-          if (item.taskId) {
-            await window.api.download.remove(item.taskId);
+        btn.disabled = true;
+        try {
+          if (action === 'open') {
+            await window.api.shell.openPath(options.downloadDir);
+          } else if (action === 'remove') {
+            if (await window.api.download.remove(taskId)) {
+              state.removed.add(taskId);
+              state.downloads = state.downloads.filter(d => d.taskId !== taskId);
+              renderDownloadList();
+            }
+          } else {
+            await window.api.download[action](taskId);
           }
-          state.downloads = state.downloads.filter((d) => d.id !== item.id);
-          renderDownloadList();
-        } else if (action === 'open') {
-          await window.api.shell.openPath(state.config.downloadDir);
-        }
+        } catch {
+          showToast('下载操作失败，请重试', 'error');
+        } finally { btn.disabled = false; }
       });
     });
-
     return div;
   }
 
-  function updateDownloadItem(item) {
-    const div = $(`.dl-item[data-id="${item.id}"]`);
-    if (!div) return;
-    // 简单方案：重新渲染该项
-    const newItem = createDownloadItem(item);
-    div.replaceWith(newItem);
-  }
-
   function updateStats() {
-    const active = state.downloads.filter((d) => d.status === 'downloading').length;
+    const active = state.downloads.filter(d => ['downloading', 'merging', 'checking'].includes(d.status)).length;
     const completed = state.downloads.filter((d) => d.status === 'completed').length;
     $('#stat-downloading').textContent = `下载中: ${active}`;
     $('#stat-completed').textContent = `已完成: ${completed}`;
@@ -731,6 +738,13 @@
   // ===== 初始化 =====
   document.addEventListener('DOMContentLoaded', async () => {
     await loadConfig();
+    try {
+      const tasks = await window.api.download.list();
+      tasks.forEach(applyDownload);
+      renderDownloadList();
+    } catch {
+      showOperationError({ error: '下载列表读取失败' }, '恢复任务失败');
+    }
     checkTools();
     refreshLicenseUI();
   });
