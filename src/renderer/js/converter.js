@@ -140,6 +140,7 @@
     if (item.duration) metaParts.push(formatDuration(item.duration));
     metaParts.push(formatSize(item.size));
     if (item.subtitle) metaParts.push('字幕: ' + item.subtitle.split(/[\\/]/).pop());
+    if (item.output) metaParts.push('已保存为 ' + item.output.split(/[\\/]/).pop());
 
     row.innerHTML = `
       <div class="conv-file-icon">${item.status === 'completed' ? '✅' : item.status === 'failed' ? '⚠️' : '🎞'}</div>
@@ -178,7 +179,7 @@
           state.items = state.items.filter((it) => it.id !== item.id);
           render();
         } else if (act === 'open') {
-          const dir = state.outputDir || item.path.replace(/[\\/][^\\/]+$/, '');
+          const dir = (item.output || item.path).replace(/[\\/][^\\/]+$/, '');
           await window.api.converter.openOutput(dir);
         }
       });
