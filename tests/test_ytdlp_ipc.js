@@ -7,6 +7,9 @@ const vm = require('vm');
 const { EventEmitter } = require('events');
 const ytdlp = require('../src/main/ytdlp');
 const formats = require('../src/shared/format-selection');
+const download = require('../src/main/download');
+const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'xget-ipc-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 function harness(packaged = false, { missingFfmpeg = false } = {}) {
   const handlers = {}, processes = [], events = [], logs = [];
@@ -21,7 +24,18 @@ function harness(packaged = false, { missingFfmpeg = false } = {}) {
       };
       if (name === 'fs') return { existsSync: file => !(missingFfmpeg && /[\\/]ffmpeg\.exe$/.test(file)) };
       if (name === './src/main/scheduler') return require('../src/main/scheduler');
-      if (name === './src/shared/format-selection') return formats;
+      if (name === './src/main/download') {
+        const exists = context.require('fs').existsSync;
+        const deps = {
+          exists, spawn: context.require('child_process').spawn,
+          createContext: context.require('./src/main/ytdlp').createContext,
+          probe: async () => ({ success: true, hasAudio: true, hasVideo: true, width: 3840, height: 2160, duration: 10 }),
+        };
+        return {
+          checkDownload: (...args) => download.checkDownload(...args, exists),
+          runDownload: (...args) => download.runDownload(...args, deps),
+        };
+      }
       if (name === 'child_process') return { spawn: (exe, args, options) => {
         const child = new EventEmitter();
         child.kill = () => { child.killed = true; };
@@ -40,10 +54,10 @@ function harness(packaged = false, { missingFfmpeg = false } = {}) {
       if (name.startsWith('./src/main/')) return {};
       return require(name);
     },
-    send: (channel, data) => events.push({ channel, data }),
+    root, send: (channel, data) => events.push({ channel, data }),
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'), context);
-  vm.runInContext("config.useCookies = true; config.downloadDir = 'C:\\test-downloads'; mainWindow = { isDestroyed: () => false, webContents: { send } };", context);
+  vm.runInContext("config.useCookies = true; config.downloadDir = root; mainWindow = { isDestroyed: () => false, webContents: { send } };", context);
   return { handlers, processes, events, logs, get cleaned() { return cleaned; }, get captured() { return captured; } };
 }
 
@@ -105,7 +119,8 @@ test('legacy 4K preset requests exact-height video plus audio, with compatible m
   assert.equal(args[args.indexOf('--format-sort') + 1], 'res,ext:mp4:m4a');
   child.emit('spawn');
   assert.equal((await pending).success, true);
-  child.stdout.emit('data', Buffer.from('[Merger] Merging formats'));
+  fs.writeFileSync(path.join(h.processes[0].options.cwd, '4K.mp4'), 'fixture');
+  child.stdout.emit('data', Buffer.from('[Merger] Merging formats\nXGET_FILE:"4K.mp4"\n'));
   child.emit('close', 0);
   await new Promise(setImmediate);
   assert.equal(h.events.some(e => e.data.status === 'merging'), true);

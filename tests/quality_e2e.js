@@ -36,7 +36,9 @@ class TestWindow extends BrowserWindow {
 Module._load = function (id, parent, isMain) {
   if (parent?.filename === path.join(bundle, 'app.asar', 'main.js')) {
     if (id === 'electron') return { ...electron, BrowserWindow: TestWindow };
-    if (id === 'child_process') return { ...cp, spawn: (exe, args, options) => {
+  }
+  if (parent?.filename === path.join(bundle, 'app.asar', 'src', 'main', 'download.js')) {
+    if (id === 'node:child_process') return { ...cp, spawn: (exe, args, options) => {
       trace.selector = args[args.indexOf('-f') + 1];
       const child = cp.spawn(exe, args, options);
       downloader = child;

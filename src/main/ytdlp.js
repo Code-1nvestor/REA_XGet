@@ -6,6 +6,14 @@ const { execFile } = require('child_process');
 
 const BROWSERS = new Set(['chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi']);
 const ERRORS = {
+  FFPROBE_MISSING: ['缺少成品校验组件', '请检查 resources/ffmpeg/ffprobe.exe 是否存在。'],
+  OUTPUT_MISSING: ['未找到本次任务的有效成品', '请检查磁盘空间及下载目录权限后重试。'],
+  OUTPUT_FAILED: ['无法保存下载文件', '请检查下载目录、剩余空间以及文件是否被占用。'],
+  MEDIA_INVALID: ['成品校验失败', '无法读取时长、所需音视频轨道或音频格式，请检查 FFprobe 后重试。'],
+  MEDIA_INCOMPLETE: ['成品时长不足', '请检查网络及可用磁盘空间后重试。'],
+  HEIGHT_MISMATCH: ['成品分辨率与所选画质不符', '请重新解析，选择可用画质。'],
+  SUBTITLE_MISSING: ['未找到所选字幕', '请尝试其他语言或检查视频是否提供字幕。'],
+  CANCELLED: ['任务已停止', '可从列表恢复。'],
   INVALID_URL: ['链接无效', '请粘贴完整的 http 或 https 视频网址。'],
   TOOL_MISSING: ['缺少视频解析组件', '请重新安装完整安装包，检查安全软件是否隔离了 yt-dlp.exe。'],
   RUNTIME_MISSING: ['缺少 JavaScript 运行组件', '请重新安装完整安装包，检查安全软件是否隔离了 node.exe。'],

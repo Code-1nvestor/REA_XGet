@@ -5,14 +5,13 @@
 const { app, BrowserWindow, ipcMain, clipboard, dialog, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { spawn } = require('child_process');
 
 // ---------- Cookie 模块 ----------
 const cookieModule = require('./src/main/cookies');
 const { TaskStore } = require('./src/main/task-store');
 const { Scheduler } = require('./src/main/scheduler');
 const ytdlp = require('./src/main/ytdlp');
-const formatSelection = require('./src/shared/format-selection');
+const download = require('./src/main/download');
 // ---------- 转换器 / 浏览器嗅探模块 ----------
 const converterModule = require('./src/main/converter');
 const browserModule = require('./src/main/browser');
@@ -203,7 +202,12 @@ function sendToMain(channel, data) {
 const scheduler = new Scheduler({
   limit: config.maxConcurrent,
   run(task, controls) {
-    if (task.kind === 'download') return runDownload(task, controls);
+    if (task.kind === 'download') {
+      return download.runDownload(task, controls, config, TOOLS).then(result => {
+        if (!controls.signal.aborted) toolsModule.log(result.success ? 'info' : 'error', task.taskId + ': ' + (result.code || 'COMPLETED'));
+        return result;
+      });
+    }
     return converterModule.convertFile(TOOLS.ffmpeg, TOOLS.ffprobe, task.options,
       ({ percent }) => controls.report(percent), controls.signal);
   },
@@ -227,31 +231,8 @@ for (const kind of ['download', 'converter']) {
   }
 }
 
-// 字幕语言映射（yt-dlp 的 --sub-langs 参数）
-const SUB_LANGS = {
-  all: 'all',
-  zh: 'zh.*',
-  en: 'en.*',
-  fr: 'fr.*',
-  de: 'de.*',
-  ja: 'ja.*',
-  ko: 'ko.*',
-  es: 'es.*',
-};
-
-function checkDownload({ url, format, audioOnly, subtitleMode }) {
-  const invalid = ytdlp.validate(url, config, TOOLS);
-  if (invalid) return invalid;
-  let selector;
-  try { selector = formatSelection.normalizeSelector(format, audioOnly); }
-  catch { return ytdlp.failure('FORMAT_UNAVAILABLE'); }
-  if (subtitleMode !== 'only-subtitle' && (audioOnly || selector.includes('+')) && !fs.existsSync(TOOLS.ffmpeg)) {
-    return ytdlp.failure('FFMPEG_MISSING');
-  }
-}
-
 ipcMain.handle('download:start', async (event, opts) => {
-  const invalid = checkDownload(opts);
+  const invalid = download.checkDownload(opts, config, TOOLS);
   if (invalid) return invalid;
   // 在线校验当前授权（若配置了在线验证服务器，可远程吊销/更新档位）
   if (config.licenseServer && config.licenseServer.enabled && config.licenseServer.url) {
@@ -270,104 +251,6 @@ ipcMain.handle('download:start', async (event, opts) => {
   if (licenseModule.getLevel() === licenseModule.LEVELS.FREE) licenseModule.incrementDailyCount();
   return { success: true, taskId: task.taskId, task };
 });
-
-function runDownload({ taskId, options }, { signal, stage, report }) {
-  const invalid = checkDownload(options);
-  if (invalid) return invalid;
-  const {
-    url, format, downloadDir, audioOnly = false, subtitleMode = 'none',
-    subtitleLang = 'zh', embedThumbnail = false, playlistIndex = false,
-  } = options;
-  const jobConfig = { ...config, proxy: { ...config.proxy } };
-  const selectedFormat = subtitleMode === 'only-subtitle' ? 'best' : formatSelection.normalizeSelector(format, audioOnly);
-  const needsMerge = selectedFormat.includes('+');
-
-  return new Promise((resolve) => {
-    let context;
-    try { context = ytdlp.createContext(); }
-    catch (error) { resolve(ytdlp.classifyError(error)); return; }
-
-    // 输出模板（播放列表时文件名加数字索引）
-    // Keep different resolutions separate so an old 1080p file cannot satisfy a new 4K request.
-    const filename = audioOnly || selectedFormat === 'bestaudio'
-      ? '%(title)s [%(id)s] [audio].%(ext)s'
-      : '%(title)s [%(id)s] [%(height)sp].%(ext)s';
-    let outputTemplate = path.join(downloadDir, filename);
-    if (playlistIndex) {
-      const dir = path.dirname(outputTemplate);
-      const base = path.basename(outputTemplate);
-      outputTemplate = path.join(dir, `%(playlist_index)s.${base}`);
-    }
-
-    // Parsing and downloading share runtime, proxy and Cookie policy.
-    function buildDownloadArgs() {
-      const args = [...ytdlp.commonArgs(jobConfig, TOOLS), '--newline', '--progress', '--part', '--continue', '--no-overwrites', '-o', outputTemplate];
-      args.push('-f', selectedFormat);
-      if (needsMerge) args.push('--merge-output-format', jobConfig.preferMp4 ? 'mp4/mkv' : 'mkv');
-
-      // 音频模式：抽取音频并转 MP3
-      if (audioOnly) {
-        args.push('-x', '--audio-format', 'mp3', '--audio-quality', '0');
-      }
-
-      // 字幕
-      if (subtitleMode === 'only-subtitle') {
-        args.push('--skip-download', '--write-subs');
-        args.push('--sub-langs', SUB_LANGS[subtitleLang] || subtitleLang);
-      } else if (subtitleMode === 'subtitle') {
-        args.push('--write-subs');
-        args.push('--sub-langs', SUB_LANGS[subtitleLang] || subtitleLang);
-      } else if (subtitleMode === 'auto') {
-        args.push('--write-auto-subs');
-        args.push('--sub-langs', SUB_LANGS[subtitleLang] || subtitleLang);
-      }
-
-      // 嵌入封面
-      if (embedThumbnail) {
-        args.push('--embed-thumbnail');
-      }
-
-      // 播放列表
-      if (playlistIndex) {
-        args.push('--yes-playlist');
-      }
-
-      // 速度限制
-      if (config.speedLimit !== 'unlimited') {
-        args.push('--limit-rate', config.speedLimit);
-      }
-      args.push('--', url);
-      return args;
-    }
-
-    let proc;
-    try {
-      proc = spawn(TOOLS.ytDlp, buildDownloadArgs(), { cwd: downloadDir, env: context.env, windowsHide: true });
-    } catch (error) {
-      try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
-      resolve(ytdlp.classifyError(error));
-      return;
-    }
-    const stop = () => proc.kill('SIGKILL');
-    signal.addEventListener('abort', stop, { once: true });
-    let stderr = '', startError;
-    proc.once('error', error => { startError = error; });
-    proc.stdout.on('data', data => {
-      const text = data.toString();
-      const match = text.match(/\[download\]\s+([\d.]+)%/);
-      if (match) report(Number(match[1]));
-      if (text.includes('[Merger]')) stage('merging');
-    });
-    proc.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
-    proc.once('close', code => {
-      signal.removeEventListener('abort', stop);
-      try { context.cleanup(); } catch { toolsModule.log('warn', 'TEMP_CLEANUP_FAILED'); }
-      const result = !startError && code === 0 ? { success: true } : ytdlp.classifyError(startError, stderr, jobConfig);
-      if (!signal.aborted) toolsModule.log(result.success ? 'info' : 'error', taskId + ': ' + (result.code || 'COMPLETED'));
-      resolve(result);
-    });
-  });
-}
 
 // ---------- IPC: 工具可用性检测 ----------
 ipcMain.handle('tools:check', async () => {

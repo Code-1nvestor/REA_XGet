@@ -8,8 +8,9 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const selection = require('../src/shared/format-selection');
 
-const tool = path.join(__dirname, '../resources/yt-dlp.exe');
-const ffmpegDirectory = path.join(__dirname, '../resources/ffmpeg');
+const tool = process.platform === 'win32' ? path.join(__dirname, '../resources/yt-dlp.exe')
+  : process.env.XGET_TEST_YTDLP || '/usr/bin/yt-dlp';
+const ffmpegDirectory = process.platform === 'win32' ? path.join(__dirname, '../resources/ffmpeg') : '/usr/bin';
 const tempPrefix = 'xget-format-engine-';
 
 function video(id, height, ext = 'webm', withAudio = false) {
@@ -43,7 +44,7 @@ function select(formats, selector, preferMp4 = false) {
       duration: 2, formats,
     }));
     const args = [
-      '--ignore-config', '--no-cache-dir', '--no-remote-components',
+      '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-remote-components',
       '--no-check-formats', '--simulate', '--dump-json',
       '--encoding', 'utf-8', '--no-js-runtimes',
       '--ffmpeg-location', ffmpegDirectory,

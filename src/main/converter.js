@@ -63,7 +63,7 @@ const FORMAT_PRESETS = {
  */
 function probeFile(ffprobePath, filePath, { signal, timeout = 30000 } = {}) {
   return new Promise((resolve) => {
-    const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', filePath];
+    const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-protocol_whitelist', 'file,pipe', '-i', filePath];
     execFile(ffprobePath, args, { windowsHide: true, timeout, signal, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       if (error) {
         const reason = signal?.aborted ? '任务已停止' : error.killed ? 'ffprobe 超时' : 'ffprobe 启动或探测失败';
@@ -81,6 +81,7 @@ function probeFile(ffprobePath, filePath, { signal, timeout = 30000 } = {}) {
           width: video?.width || 0,
           height: video?.height || 0,
           videoCodec: video?.codec_name || '',
+          audioCodec: streams.find(s => s.codec_type === 'audio')?.codec_name || '',
           hasVideo: !!video,
           hasAudio: streams.some(s => s.codec_type === 'audio'),
         });
@@ -203,6 +204,11 @@ async function convertFile(ffmpegPath, ffprobePath, job, onProgress, signal) {
       });
     });
     controller.signal.throwIfAborted();
+    const result = await probeFile(ffprobePath, output, { signal: controller.signal });
+    controller.signal.throwIfAborted();
+    if (!result.success || !Number.isFinite(result.duration) || result.duration <= 0 ||
+        (format === 'mp3' ? result.audioCodec !== 'mp3' : probe.hasVideo && !result.hasVideo) ||
+        (probe.hasAudio && !result.hasAudio)) throw new Error('转换成品校验失败');
     const file = await publishFile(output, destination);
     return { success: true, output: file, taskId };
   } catch (error) {
