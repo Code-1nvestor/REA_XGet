@@ -16,6 +16,7 @@
     "verify:toolchain": "node scripts/verify-toolchain.js",
     "test:format-engine": "node --test tests/test_format_engine.js",
     "test:quality-live": "node tests/run_quality_e2e.js",
+    "accept:phase1": "npm run verify:toolchain && node scripts/launch.js --acceptance",
     "test:stability": "node --test tests/test_task_store.js tests/test_scheduler.js tests/test_convert_safe.js tests/test_rename_safe.js tests/test_format_selection.js tests/test_ytdlp.js tests/test_ytdlp_ipc.js tests/test_download.js tests/test_download_local.js tests/test_ipc_policy.js tests/test_window_security.js tests/test_process_control.js tests/test_tools_safe.js"
   },
   "author": "REA_XGet Project",
