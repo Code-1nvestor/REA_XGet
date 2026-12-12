@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
+const { launch, childEnv } = require('./process-control');
 const { publishFile } = require('./file-safety');
 
 // 转换任务表
@@ -64,7 +65,7 @@ const FORMAT_PRESETS = {
 function probeFile(ffprobePath, filePath, { signal, timeout = 30000 } = {}) {
   return new Promise((resolve) => {
     const args = ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-protocol_whitelist', 'file,pipe', '-i', filePath];
-    execFile(ffprobePath, args, { windowsHide: true, timeout, signal, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+    execFile(ffprobePath, args, { windowsHide: true, env: childEnv(), timeout, signal, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
       if (error) {
         const reason = signal?.aborted ? '任务已停止' : error.killed ? 'ffprobe 超时' : 'ffprobe 启动或探测失败';
         return resolve({ success: false, error: reason });
@@ -93,16 +94,6 @@ function probeFile(ffprobePath, filePath, { signal, timeout = 30000 } = {}) {
 }
 
 /**
- * 转义字幕路径供 ffmpeg filter 使用
- */
-function escapeSubtitlePath(p) {
-  let s = p.replace(/\\/g, '/');
-  s = s.replace(/:/g, '\\:');
-  s = s.replace(/'/g, "\\'");
-  return s;
-}
-
-/**
  * 构建 ffmpeg 参数
  */
 function buildArgs({ input, output, format, subtitle, subtitleMode, hwaccel }) {
@@ -116,27 +107,22 @@ function buildArgs({ input, output, format, subtitle, subtitleMode, hwaccel }) {
     args.push('-hwaccel', 'auto');
   }
 
-  args.push('-i', input);
+  args.push('-protocol_whitelist', 'file,pipe', '-i', path.resolve(input));
 
   // 字幕输入（软字幕需要作为独立输入流）
   const useSoftSub = subtitle && subtitleMode === 'soft' && preset.supportsSoftSubtitle;
   if (subtitle && useSoftSub) {
-    args.push('-i', subtitle);
+    args.push('-protocol_whitelist', 'file,pipe', '-i', path.resolve(subtitle));
   }
 
   // 视频/音频编码参数
-  if (format === 'mp3') {
-    args.push(...preset.videoArgs); // -vn
-  } else {
-    args.push(...preset.videoArgs);
-  }
+  args.push(...preset.videoArgs);
   args.push(...preset.audioArgs);
 
   // 字幕处理
   if (subtitle && subtitleMode === 'burn' && format !== 'mp3') {
     // 硬字幕：把字幕烧进画面
-    const subFilter = `subtitles='${escapeSubtitlePath(subtitle)}'`;
-    args.push('-vf', subFilter);
+    args.push('-vf', 'subtitles=' + subtitle);
   } else if (useSoftSub) {
     // 软字幕：作为独立字幕轨
     args.push(...preset.softSubArgs);
@@ -168,7 +154,7 @@ async function convertFile(ffmpegPath, ffprobePath, job, onProgress, signal) {
   convertTasks.set(taskId, task);
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
-  let workDir, output;
+  let workDir, output, localSubtitle;
   try {
     if (!fs.existsSync(input)) throw new Error('源文件不存在');
     if (!Object.hasOwn(FORMAT_PRESETS, format)) throw new Error('不支持的格式');
@@ -176,31 +162,43 @@ async function convertFile(ffmpegPath, ffprobePath, job, onProgress, signal) {
     controller.signal.throwIfAborted();
     if (!probe.success) throw new Error(probe.error);
 
-    const targetDir = outputDir || path.dirname(input);
+    const targetDir = path.resolve(outputDir || path.dirname(input));
     fs.mkdirSync(targetDir, { recursive: true });
     const basename = path.parse(input).name;
     const destination = path.join(targetDir, `${basename}.${format}`);
     workDir = fs.mkdtempSync(path.join(targetDir, '.xget-convert-'));
     output = path.join(workDir, 'result.' + format);
-    const args = buildArgs({ ...job, output });
+    let subtitle = job.subtitle;
+    if (subtitle && job.subtitleMode === 'burn' && format !== 'mp3') {
+      // Never interpolate a user-supplied path into the FFmpeg filter language.
+      const ext = path.extname(subtitle).toLowerCase();
+      if (!['.srt', '.ssa', '.ass', '.vtt', '.sub'].includes(ext)) throw new Error('字幕格式不支持');
+      const copy = path.join(workDir, 'captions' + ext);
+      await fs.promises.copyFile(subtitle, copy, fs.constants.COPYFILE_EXCL);
+      localSubtitle = copy;
+      controller.signal.throwIfAborted();
+      subtitle = path.basename(copy);
+    }
+    const args = buildArgs({ ...job, output, subtitle });
     await new Promise((resolve, reject) => {
-      const proc = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      const stop = () => proc.kill('SIGKILL');
-      controller.signal.addEventListener('abort', stop, { once: true });
-      let stderr = '';
+      const worker = launch(spawn, ffmpegPath, args, {
+        cwd: workDir, env: childEnv(), signal: controller.signal, timeout: 15 * 60 * 1000,
+      });
+      const { proc } = worker;
       proc.stdout.on('data', data => {
+        worker.refresh();
         const match = data.toString().match(/out_time_ms=(\d+)/);
         if (!match || probe.duration <= 0 || controller.signal.aborted) return;
         const seconds = Number(match[1]) / 1000000;
         const percent = Math.min(99, seconds / probe.duration * 100);
         onProgress?.({ taskId, percent, seconds, duration: probe.duration });
       });
-      proc.stderr.on('data', data => { stderr = (stderr + data).slice(-4000); });
+      proc.stderr.on('data', () => worker.refresh());
       proc.once('error', reject);
       proc.once('close', code => {
-        controller.signal.removeEventListener('abort', stop);
+        if (worker.reason === 'TIMEOUT') return reject(new Error('FFmpeg 长时间无响应'));
         if (code === 0) resolve();
-        else reject(new Error(stderr.trim().split('\n').slice(-3).join(' | ') || 'FFmpeg 转换失败'));
+        else reject(new Error('FFmpeg 转换失败，请检查源文件、字幕、输出格式及磁盘空间'));
       });
     });
     controller.signal.throwIfAborted();
@@ -217,6 +215,9 @@ async function convertFile(ffmpegPath, ffprobePath, job, onProgress, signal) {
     signal?.removeEventListener('abort', cancel);
     convertTasks.delete(taskId);
     // Never recursively delete an output directory or any unrelated files.
+    if (localSubtitle) {
+      try { fs.unlinkSync(localSubtitle); } catch { console.warn('临时字幕未能清理'); }
+    }
     if (output) {
       try { fs.unlinkSync(output); } catch (e) { if (e.code !== 'ENOENT') console.warn('临时文件未能清理'); }
     }

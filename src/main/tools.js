@@ -4,9 +4,8 @@
  */
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
-const { createHash } = require('crypto');
-const { execFile, execFileSync } = require('child_process');
+const { createHash, randomUUID } = require('crypto');
+const { execFileSync } = require('child_process');
 
 // ---------- 运行日志缓冲 ----------
 const LOG_LIMIT = 500;
@@ -200,113 +199,114 @@ function applyRename(dir, op) {
 
 // ================= 系统清理 =================
 
-/**
- * 计算目录大小（递归）
- */
-function dirSize(dir) {
-  let total = 0;
+function realDirectory(dir) {
   try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const e of entries) {
-      const full = path.join(dir, e.name);
-      try {
-        if (e.isDirectory()) total += dirSize(full);
-        else if (e.isFile()) total += fs.statSync(full).size;
-      } catch (err) { /* 忽略访问失败 */ }
-    }
-  } catch (err) { /* 目录不存在 */ }
-  return total;
+    return path.isAbsolute(dir) && fs.lstatSync(dir).isDirectory() &&
+      path.relative(fs.realpathSync(dir), dir) === '';
+  } catch {
+    return false;
+  }
 }
 
-/**
- * 删除目录内容（保留目录本身）
- * @returns {number} 释放的字节数
- */
-function clearDirContents(dir) {
-  let freed = 0;
+function abandonedJob(dir) {
+  if (!/^xget-ytdlp-[A-Za-z0-9]{6}$/.test(path.basename(dir)) || !realDirectory(dir)) return false;
+  const marker = path.join(dir, '.xget-owner.json');
   try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const e of entries) {
-      const full = path.join(dir, e.name);
-      try {
-        if (e.isDirectory()) {
-          freed += dirSize(full);
-          fs.rmSync(full, { recursive: true, force: true });
-        } else {
-          freed += fs.statSync(full).size;
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    const stat = fs.lstatSync(marker);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 512 ||
+        stat.mtimeMs >= cutoff || fs.lstatSync(dir).mtimeMs >= cutoff) return false;
+    const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    if (owner.name !== path.basename(dir) || !Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false;
+    // 信号 0 只查询进程。进程存在、权限不足或状态不明时一律保留。
+    try { process.kill(owner.pid, 0); } catch (error) { return error.code === 'ESRCH'; }
+  } catch { /* 未标记或无法核实来源 */ }
+  return false;
+}
+
+// 扫描和执行使用同一过滤规则。逐项检查真实目录，不递归删除未知树或跟随链接。
+function visitContents(dir, remove, jobsOnly = false) {
+  if (!realDirectory(dir)) return 0;
+  let bytes = 0;
+  const names = fs.readdirSync(dir);
+  for (const name of names) {
+    if (/^\.xget-(download|convert)-/.test(name)) continue;
+    const full = path.join(dir, name);
+    if (jobsOnly && !abandonedJob(full)) continue;
+    try {
+      const stat = fs.lstatSync(full);
+      if (stat.isDirectory()) {
+        bytes += visitContents(full, remove);
+        if (remove && realDirectory(full)) fs.rmdirSync(full);
+      } else if (stat.isFile() && stat.nlink === 1 && !jobsOnly) {
+        if (remove) {
+          if (!realDirectory(dir)) continue;
           fs.unlinkSync(full);
         }
-      } catch (err) { /* 占用中则跳过 */ }
-    }
-  } catch (err) { /* ignore */ }
-  return freed;
+        bytes += stat.size;
+      }
+    } catch { /* 被占用、无法访问或含保留项，跳过 */ }
+  }
+  return bytes;
 }
 
-/**
- * 扫描各类目可清理空间
- */
+function applicationDirs(cacheDir) {
+  if (typeof cacheDir !== 'string' || !path.isAbsolute(cacheDir) || path.basename(cacheDir) !== 'cache') {
+    throw new Error('应用缓存目录无效');
+  }
+  return { cache: cacheDir, temp: path.join(path.dirname(cacheDir), 'temp') };
+}
+
 function scanClean(cacheDir) {
-  const tempDir = os.tmpdir();
-  return {
-    success: true,
-    categories: [
-      {
-        id: 'temp',
-        label: '临时文件',
-        size: dirSize(tempDir),
-        path: tempDir,
-      },
-      {
-        id: 'cache',
-        label: 'XGet 缓存',
-        size: dirSize(cacheDir),
-        path: cacheDir,
-      },
-      {
-        id: 'recycle',
-        label: '回收站',
-        size: recycleBinSize(),
-        path: '系统回收站',
-      },
-    ],
-  };
+  try {
+    const { cache, temp } = applicationDirs(cacheDir);
+    return {
+      success: true,
+      categories: [
+        { id: 'temp', label: 'XGet 遗留临时文件（超过 24 小时）', size: visitContents(temp, false, true), path: temp },
+        { id: 'cache', label: 'XGet 缓存', size: visitContents(cache, false), path: cache },
+        { id: 'recycle', label: '系统回收站', size: 0, path: '系统回收站' },
+      ],
+    };
+  } catch (e) {
+    return { success: false, error: e.message };
+  }
 }
 
-function recycleBinSize() {
-  // Windows 回收站大小难以精确统计，返回 0，清理时用 PowerShell
-  return 0;
-}
-
-/**
- * 清理指定类目
- */
 function runClean(categories, cacheDir) {
   let freed = 0;
   const details = [];
-
-  for (const id of categories) {
-    if (id === 'temp') {
-      const n = clearDirContents(os.tmpdir());
-      freed += n;
-      details.push(`临时文件: ${formatBytes(n)}`);
-    } else if (id === 'cache') {
-      const n = clearDirContents(cacheDir);
-      freed += n;
-      details.push(`XGet 缓存: ${formatBytes(n)}`);
-    } else if (id === 'recycle') {
-      try {
-        execFileSync('powershell', [
-          '-NoProfile', '-Command',
-          'Clear-RecycleBin -Force -ErrorAction SilentlyContinue',
-        ], { timeout: 30000 });
-        details.push('回收站: 已清空');
-      } catch (e) {
-        details.push('回收站: 清空失败 ' + e.message);
+  try {
+    const dirs = applicationDirs(cacheDir);
+    if (!Array.isArray(categories) || categories.some(id => !['temp', 'cache', 'recycle'].includes(id))) {
+      throw new Error('无效的清理项目');
+    }
+    for (const id of new Set(categories)) {
+      if (id === 'recycle') {
+        const root = process.env.SystemRoot;
+        if (process.platform !== 'win32' || !root || !/^[A-Za-z]:\\/.test(root)) {
+          throw new Error('无法定位 Windows 系统目录');
+        }
+        const shell = path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        execFileSync(shell, [
+          '-NoProfile', '-NonInteractive', '-Command', 'Clear-RecycleBin -Force -ErrorAction Stop',
+        ], { timeout: 30000, windowsHide: true, stdio: 'ignore' });
+        details.push('回收站已清空');
+      } else {
+        if (id === 'temp' && !fs.lstatSync(dirs.temp, { throwIfNoEntry: false })) {
+          details.push('XGet 遗留临时文件 0 B');
+          continue;
+        }
+        if (!realDirectory(dirs[id])) throw new Error('应用目录不存在或含链接，已拒绝清理');
+        const bytes = visitContents(dirs[id], true, id === 'temp');
+        freed += bytes;
+        details.push((id === 'temp' ? 'XGet 遗留临时文件 ' : 'XGet 缓存 ') + formatBytes(bytes));
       }
     }
+    return { success: true, freed, details };
+  } catch (e) {
+    return { success: false, freed, details, error: e.message };
   }
-
-  return { success: true, freed, details };
 }
 
 function formatBytes(bytes) {
@@ -327,23 +327,27 @@ function runDiagnose({ tools, config }) {
     if (!ok) issues.push(name);
   }
 
-  // 1. 工具链检测
-  check('yt-dlp 组件', !!tools.ytDlp, tools.ytDlp ? '已安装' : '未找到 yt-dlp.exe');
-  check('ffmpeg 组件', !!tools.ffmpeg, tools.ffmpeg ? '已安装' : '未找到 ffmpeg.exe');
-  check('ffprobe 组件', !!tools.ffprobe, tools.ffprobe ? '已安装' : '未找到 ffprobe.exe');
+  // 仅探测主进程指定的真实工具文件，不把布尔值或目录作为可执行程序。
+  const installed = new Set();
+  for (const [key, label] of [['ytDlp', 'yt-dlp'], ['node', 'node'], ['ffmpeg', 'ffmpeg'], ['ffprobe', 'ffprobe']]) {
+    const file = tools[key];
+    try {
+      if (typeof file === 'string' && path.isAbsolute(file) && fs.lstatSync(file).isFile()) installed.add(key);
+    } catch { /* 缺少工具 */ }
+    check(label + ' 组件', installed.has(key), installed.has(key) ? '已安装' : '未找到 ' + label + '.exe');
+  }
 
-  // 2. 下载目录可写
+  // 每次仅创建并清理自己的探测文件，保留目录中原有文件。
   try {
-    const testFile = path.join(config.downloadDir, '.write_test');
-    fs.writeFileSync(testFile, 'test');
+    const testFile = path.join(config.downloadDir, '.xget-write-' + randomUUID());
+    fs.writeFileSync(testFile, 'test', { flag: 'wx', mode: 0o600 });
     fs.unlinkSync(testFile);
     check('下载目录', true, config.downloadDir + '（可写）');
   } catch (e) {
     check('下载目录', false, config.downloadDir + '（不可写: ' + e.message + '）');
   }
 
-  // 3. 缓存目录
-  check('缓存目录', true, config.cacheDir || '（未设置）');
+  check('缓存目录', realDirectory(config.cacheDir), config.cacheDir || '（未设置）');
 
   // 4. 代理
   check('代理设置', true, config.proxy?.enabled
@@ -357,8 +361,10 @@ function runDiagnose({ tools, config }) {
 
   // 6. yt-dlp 版本（可选，超时短）
   try {
-    if (tools.ytDlp) {
-      const out = execFileSync(tools.ytDlp, ['--version'], { timeout: 15000, encoding: 'utf-8' });
+    if (installed.has('ytDlp')) {
+      const out = execFileSync(tools.ytDlp, ['--ignore-config', '--no-plugin-dirs', '--version'], {
+        timeout: 15000, encoding: 'utf-8', windowsHide: true, maxBuffer: 4096,
+      });
       check('yt-dlp 版本', true, out.trim());
     }
   } catch (e) {

@@ -1,9 +1,19 @@
 /**
  * UI 冒烟测试：加载真实主进程（含 IPC 注册），检查页面元素与 preload API
- * 运行：electron tests/smoke.js
+ * 运行 npm run test:ui，使用隔离配置
  */
 const { app, BrowserWindow } = require('electron');
 const path = require('path');
+
+const profile = process.env.XGET_TEST_PROFILE;
+if (!profile) throw new Error('Use npm run test:ui to isolate the test profile');
+app.setPath('userData', profile);
+app.setPath('downloads', profile);
+// A headless Linux runner may lack an OS keyring. Record the warning instead
+// of opening a modal dialog, without replacing the application's storage code.
+if (process.platform === 'linux') {
+  require('electron').dialog.showErrorBox = title => console.log('ISOLATED_DIALOG', title);
+}
 
 // 加载真实主进程：注册全部 IPC handler、创建窗口
 require('../main.js');
@@ -20,9 +30,9 @@ app.whenReady().then(async () => {
   }
 
   const errors = [];
-  win.webContents.on('console-message', (e, level, message) => {
+  win.webContents.on('console-message', ({ level, message }) => {
     // 3 = error，只收集真正的错误
-    if (level >= 3) errors.push(message);
+    if (level === 'error') errors.push(message);
   });
 
   // 等待脚本执行完毕
@@ -43,7 +53,8 @@ app.whenReady().then(async () => {
         converter: !!q('#page-converter'),
         toolkit: !!q('#page-toolkit'),
       },
-      webview: !!q('#bw-webview'),
+      webview: q('#bw-webview')?.getURL() === new URL('newtab.html', location.href).href,
+      tasks: Array.isArray(await api.download.list()) && Array.isArray(await api.converter.list()),
       converterUI: {
         addFiles: !!q('#conv-add-files'),
         format: !!q('#conv-format'),
@@ -122,9 +133,9 @@ app.whenReady().then(async () => {
     errors.forEach((e) => console.log(' !', e));
   }
 
-  const ok =
+  let ok =
     checks.navTabs === 4 &&
-    checks.webview &&
+    checks.webview && checks.tasks &&
     checks.converterUI.startAll &&
     checks.browserUI.mediaPanel &&
     checks.apiFns.converterStart === 'function' &&
@@ -165,7 +176,7 @@ app.whenReady().then(async () => {
     checks.mediaOk === true &&
     errors.length === 0;
 
-  console.log('\n结论:', ok ? '通过 ✅' : '失败 ❌');
+
 
   // ===== 悬浮球窗口验证 =====
   try {
@@ -174,14 +185,30 @@ app.whenReady().then(async () => {
     await new Promise((r) => setTimeout(r, 1200));
     const after = BrowserWindow.getAllWindows().length;
     console.log(`悬浮球: 切换前 ${before} 窗口, 切换后 ${after} 窗口, toggle返回 ${fbResult}`);
+    ok &&= fbResult && after > before;
     if (after > before) {
-      // 关闭悬浮球
-      await win.webContents.executeJavaScript(`window.api.floatball.toggle()`);
+      const ball = BrowserWindow.getAllWindows().find(w => w !== win);
+      ok &&= await ball.webContents.executeJavaScript(`(async () => {
+        return window.api.config === undefined && window.api.tools === undefined &&
+          typeof (await window.api.download.getActiveCount()).active === 'number';
+      })()`);
+      // Keep the float ball alive while closing and reopening the main window.
+      win.destroy();
+      await ball.webContents.executeJavaScript(`window.api.floatball.showMain()`);
+      const restored = BrowserWindow.getAllWindows().find(w => w !== ball);
+      if (restored?.webContents.isLoading()) await new Promise(r => restored.webContents.once('did-finish-load', r));
+      ok &&= !!restored && await restored.webContents.executeJavaScript('window.api.download.list().then(Array.isArray)');
+      await restored.webContents.executeJavaScript(`window.api.floatball.toggle()`);
       await new Promise((r) => setTimeout(r, 600));
     }
   } catch (e) {
+    ok = false;
     console.log('悬浮球验证异常:', e.message);
   }
 
+  console.log('\n结论:', ok ? '通过 ✅' : '失败 ❌');
   setTimeout(() => app.exit(ok ? 0 : 1), 300);
+}).catch(error => {
+  console.error(error.message);
+  app.exit(1);
 });

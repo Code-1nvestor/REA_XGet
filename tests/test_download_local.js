@@ -16,7 +16,7 @@ const { selectorForHeight } = require('../src/shared/format-selection');
 const windows = process.platform === 'win32';
 const resources = path.resolve(__dirname, '../resources');
 const tools = {
-  node: process.execPath,
+  node: windows ? path.join(resources, 'node.exe') : process.execPath,
   ytDlp: windows ? path.join(resources, 'yt-dlp.exe') : process.env.XGET_TEST_YTDLP || '/usr/bin/yt-dlp',
   ffmpeg: windows ? path.join(resources, 'ffmpeg/ffmpeg.exe') : '/usr/bin/ffmpeg',
   ffprobe: windows ? path.join(resources, 'ffmpeg/ffprobe.exe') : '/usr/bin/ffprobe',

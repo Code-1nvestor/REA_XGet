@@ -12,17 +12,21 @@ const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'xget-ipc-'))
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 function harness(packaged = false, { missingFfmpeg = false } = {}) {
-  const handlers = {}, processes = [], events = [], logs = [];
+  const handlers = {}, rawHandlers = {}, processes = [], events = [], logs = [];
+  const senderFrame = { url: require('node:url').pathToFileURL(path.resolve(__dirname, '../src/renderer/index.html')).href };
+  const sender = { mainFrame: senderFrame, send: (channel, data) => events.push({ channel, data }) };
   let cleaned = 0, captured;
   const context = vm.createContext({
-    console, __dirname: path.resolve(__dirname, '..'),
+    console, AbortController, __dirname: path.resolve(__dirname, '..'),
     process: { platform: 'win32', resourcesPath: 'C:\\Installed App\\resources' },
     require(name) {
       if (name === 'electron') return {
-        app: { isPackaged: packaged, requestSingleInstanceLock: () => true, disableHardwareAcceleration() {}, whenReady: () => ({ then() {} }), on() {} },
-        ipcMain: { handle: (name, cb) => { handlers[name] = cb; } },
+        app: { isPackaged: packaged, enableSandbox() {}, requestSingleInstanceLock: () => true, disableHardwareAcceleration() {}, whenReady: () => ({ then() {} }), on() {} },
+        ipcMain: { handle: (name, cb) => { rawHandlers[name] = cb;
+          handlers[name] = (_, ...args) => cb({ sender, senderFrame }, ...args); } },
       };
       if (name === 'fs') return { existsSync: file => !(missingFfmpeg && /[\\/]ffmpeg\.exe$/.test(file)) };
+      if (name === './src/main/ipc-policy') return require('../src/main/ipc-policy');
       if (name === './src/main/scheduler') return require('../src/main/scheduler');
       if (name === './src/main/download') {
         const exists = context.require('fs').existsSync;
@@ -54,11 +58,11 @@ function harness(packaged = false, { missingFfmpeg = false } = {}) {
       if (name.startsWith('./src/main/')) return {};
       return require(name);
     },
-    root, send: (channel, data) => events.push({ channel, data }),
+    root, sender,
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'), context);
-  vm.runInContext("config.useCookies = true; config.downloadDir = root; mainWindow = { isDestroyed: () => false, webContents: { send } };", context);
-  return { handlers, processes, events, logs, get cleaned() { return cleaned; }, get captured() { return captured; } };
+  vm.runInContext("APP_DATA_DIR = root; config.useCookies = true; config.downloadDir = root; mainWindow = { isDestroyed: () => false, webContents: sender };", context);
+  return { handlers, rawHandlers, sender, processes, events, logs, get cleaned() { return cleaned; }, get captured() { return captured; } };
 }
 
 for (const packaged of [false, true]) {
@@ -195,4 +199,26 @@ test('IPC pause all covers queued jobs and merging workers, retry uses original 
   assert.equal(h.handlers['download:retry']({}, ids[0]), true);
   assert.equal(h.processes.length, 5);
   assert.equal(h.handlers['download:list']()[0].attempt, 3);
+});
+
+test('all privileged handlers reject foreign contents and child frames before action', () => {
+  const { rawHandlers, sender, processes } = harness();
+  assert.ok(Object.keys(rawHandlers).length >= 40);
+  const impostor = { mainFrame: sender.mainFrame };
+  for (const [name, handler] of Object.entries(rawHandlers)) {
+    assert.throws(() => handler({ sender: impostor, senderFrame: impostor.mainFrame }), /许可/, name);
+    assert.throws(() => handler({ sender, senderFrame: { ...sender.mainFrame } }), /许可/, name);
+  }
+  assert.equal(processes.length, 0);
+});
+
+test('trusted UI still cannot submit arbitrary templates, paths or cleanup jobs', async () => {
+  const { handlers, processes } = harness();
+  const url = 'https://example.com';
+  await assert.rejects(handlers['download:start']({}, { url, outputPath: 'any-file' }), /许可/);
+  await assert.rejects(handlers['converter:probe']({}, 'unselected'), /许可/);
+  assert.throws(() => handlers['rename:preview']({}, 'unselected', {}), /许可/);
+  assert.throws(() => handlers['clean:run']({}, ['unknown']), /许可/);
+  assert.equal(handlers['shell:openPath']({}, process.execPath), false);
+  assert.equal(processes.length, 0);
 });

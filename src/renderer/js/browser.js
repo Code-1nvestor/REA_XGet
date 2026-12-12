@@ -18,30 +18,35 @@
   let mediaItems = [];
 
   // ---------- 地址栏 ----------
+  const homeURL = new URL('./newtab.html', location.href).href;
+  function webURL(input) {
+    try {
+      const url = new URL(input);
+      if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    } catch { /* 输入不是完整网址 */ }
+    return '';
+  }
+
   function normalizeUrl(input) {
-    let text = (input || '').trim();
+    const text = (input || '').trim();
     if (!text) return '';
-    // 已是完整 URL
-    if (/^https?:\/\//i.test(text)) return text;
-    // 形如 example.com/path 的裸域名
-    if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/.test(text)) return 'https://' + text;
-    // 其它当作搜索词
+    if (/^[a-z][a-z0-9+.-]*:/i.test(text)) return webURL(text);
+    if (/^[\w-]+(\.[\w-]+)+(\/.*)?$/.test(text)) return webURL('https://' + text);
     return 'https://www.bing.com/search?q=' + encodeURIComponent(text);
   }
 
-  function navigate(input) {
-    const url = normalizeUrl(input);
+  async function navigate(url) {
     if (!url) return;
     try {
-      webview.loadURL(url);
-    } catch (e) {
-      console.error('导航失败:', e);
+      await webview.loadURL(url);
+    } catch {
+      // did-fail-load 处理失败；不在日志中记录可能带令牌的 URL。
     }
   }
 
   urlBar.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
-      navigate(urlBar.value);
+      navigate(normalizeUrl(urlBar.value));
     }
   });
 
@@ -56,14 +61,14 @@
   });
   $('#bw-reload').addEventListener('click', () => webview.reload());
   $('#bw-home').addEventListener('click', () => {
-    webview.loadFile('./newtab.html');
+    navigate(homeURL);
     urlBar.value = '';
   });
 
   // ---------- webview 事件 ----------
   function syncUrl(url) {
     // 主页不显示 file:// 路径
-    if (url && url.startsWith('file://') && url.includes('newtab.html')) {
+    if (url === homeURL) {
       urlBar.value = '';
     } else {
       urlBar.value = url || '';
@@ -71,7 +76,9 @@
   }
 
   webview.addEventListener('did-navigate', (e) => syncUrl(e.url));
-  webview.addEventListener('did-navigate-in-page', (e) => syncUrl(e.url));
+  webview.addEventListener('did-navigate-in-page', (e) => {
+    if (e.isMainFrame) syncUrl(e.url);
+  });
   webview.addEventListener('did-start-loading', () => {
     document.title = '加载中... - XGet Clone';
   });
@@ -85,19 +92,10 @@
     }
   });
 
-  // 新窗口链接在当前视图打开
-  webview.addEventListener('new-window', (e) => {
-    e.preventDefault();
-    webview.loadURL(e.url);
-  });
-
-  // 页面内点击链接跳到外部协议时不处理
-  webview.addEventListener('will-navigate', () => {});
-
   // ---------- 下载当前页 ----------
   $('#bw-download-page').addEventListener('click', () => {
     const url = webview.getURL();
-    if (!url || url.startsWith('file://')) {
+    if (!webURL(url)) {
       alert('当前没有可下载的网页地址');
       return;
     }
@@ -105,6 +103,7 @@
   });
 
   function sendToDownloader(url) {
+    if (!webURL(url)) return;
     // 切换到下载页并填入地址
     const tabs = document.querySelectorAll('.nav-tab');
     tabs.forEach((t) => {
@@ -181,7 +180,7 @@
   if (window.api && window.api.browser) {
     window.api.browser.onMediaDetected((item) => {
       // 去重
-      if (mediaItems.some((m) => m.url === item.url)) return;
+      if (!webURL(item.url) || mediaItems.some((m) => m.url === item.url)) return;
       mediaItems.unshift(item);
       if (mediaItems.length > 100) mediaItems.pop();
       renderMedia();
@@ -190,7 +189,7 @@
     // 首次加载已有结果
     window.api.browser.getMedia().then((list) => {
       if (Array.isArray(list) && list.length > 0) {
-        mediaItems = list;
+        mediaItems = list.filter(item => webURL(item.url));
         renderMedia();
       }
     });

@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'self'; img-src https: http:; frame-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>XGet Clone</title>
   <style>
@@ -667,7 +668,7 @@
         <button class="btn-default btn-small" id="bw-toggle-media">媒体 <span id="bw-media-count">0</span></button>
       </div>
       <div class="browser-body">
-        <webview id="bw-webview" src="./newtab.html" partition="persist:xget-browser" allowpopups></webview>
+        <webview id="bw-webview" src="./newtab.html" partition="persist:xget-browser"></webview>
         <aside id="bw-media-panel" class="media-panel hidden">
           <div class="media-panel-head">
             <span>检测到的媒体</span>

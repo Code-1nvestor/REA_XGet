@@ -19,7 +19,7 @@ const env = { ...process.env, XGET_QUALITY_DIR: dir, XGET_QUALITY_BUNDLE: bundle
 if (cookies) env.LOCALAPPDATA = path.join(process.env.USERPROFILE, 'AppData', 'Local');
 delete env.ELECTRON_RUN_AS_NODE;
 console.log('ACCEPTANCE_DIRECTORY ' + dir);
-const result = spawnSync(require('electron'), [path.join(__dirname, 'quality_e2e.js'), '--disable-gpu', '--no-sandbox'], {
+const result = spawnSync(require('electron'), [path.join(__dirname, 'quality_e2e.js'), '--disable-gpu'], {
   env, encoding: 'utf8', timeout: 20 * 60 * 1000, windowsHide: true, maxBuffer: 2 * 1024 * 1024,
 });
 // Only structured test messages; child output may otherwise contain profile or proxy details.

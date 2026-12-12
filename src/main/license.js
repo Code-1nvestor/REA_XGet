@@ -191,6 +191,7 @@ async function verifyOnline(serverConfig, code) {
 
     const resp = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: JSON.stringify({ machineId: getMachineId(), code }),
       signal: controller.signal,

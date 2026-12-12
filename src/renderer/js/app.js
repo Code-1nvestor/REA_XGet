@@ -230,7 +230,13 @@
         apiKey: $('#lic-server-key').value.trim(),
       },
     };
-    state.config = await window.api.config.set(patch);
+    try {
+      state.config = await window.api.config.set(patch);
+      $('#lic-server-key').value = state.config.licenseServer.apiKey;
+    } catch {
+      showToast('设置未保存，请检查目录、代理及验证服务器设置', 'error');
+      return;
+    }
     applyTheme(state.config.theme);
     $('#settings-modal').classList.remove('show');
     showToast('设置已保存', 'success');

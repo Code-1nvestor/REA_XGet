@@ -2,9 +2,16 @@
  * XGet Clone - Electron 主进程
  * 职责：窗口创建、IPC 通信、子进程管理（yt-dlp/ffmpeg）、配置持久化
  */
-const { app, BrowserWindow, ipcMain, clipboard, dialog, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, dialog, shell, safeStorage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const policy = require('./src/main/ipc-policy');
+const { secureWindow, secureSessions } = require('./src/main/window-security');
+const processControl = require('./src/main/process-control');
+const grants = {
+  inputs: new policy.Grants(), dirs: new policy.Grants(),
+  subtitles: new policy.Grants(), rename: new policy.Grants(),
+};
 
 // ---------- Cookie 模块 ----------
 const cookieModule = require('./src/main/cookies');
@@ -67,26 +74,10 @@ const DEFAULT_CONFIG = {
 };
 
 let mainWindow = null;
+let floatBallWindow = null;
 let config = { ...DEFAULT_CONFIG };
 
 // ---------- 配置管理 ----------
-function ensureDataDir() {
-  // 防御：确保路径非空
-  if (!APP_DATA_DIR || !config.cacheDir || !config.downloadDir) {
-    console.warn('ensureDataDir: paths not ready yet, skipping');
-    return;
-  }
-  if (!fs.existsSync(APP_DATA_DIR)) {
-    fs.mkdirSync(APP_DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(config.cacheDir)) {
-    fs.mkdirSync(config.cacheDir, { recursive: true });
-  }
-  if (!fs.existsSync(config.downloadDir)) {
-    fs.mkdirSync(config.downloadDir, { recursive: true });
-  }
-}
-
 function loadConfig() {
   try {
     if (fs.existsSync(CONFIG_FILE)) {
@@ -95,20 +86,37 @@ function loadConfig() {
       // 合并但不让空值覆盖默认路径
       config = { ...DEFAULT_CONFIG, ...saved };
       if (!config.downloadDir) config.downloadDir = DEFAULT_CONFIG.downloadDir;
-      if (!config.cacheDir) config.cacheDir = DEFAULT_CONFIG.cacheDir;
+      config.cacheDir = DEFAULT_CONFIG.cacheDir;
+      config.proxy = { ...DEFAULT_CONFIG.proxy, ...saved.proxy };
+      config.licenseServer = { ...DEFAULT_CONFIG.licenseServer, ...saved.licenseServer };
     }
   } catch (e) {
     console.error('Config load failed:', e);
   }
 }
 
-function saveConfig() {
-  try {
-    ensureDataDir();
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), 'utf-8');
-  } catch (e) {
-    console.error('Config save failed:', e);
-  }
+function saveConfig(next) {
+  const temporary = path.join(APP_DATA_DIR, 'config-' + require('node:crypto').randomUUID() + '.tmp');
+  fs.writeFileSync(temporary, JSON.stringify(next, null, 2), { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  fs.renameSync(temporary, CONFIG_FILE);
+}
+
+// Every privileged IPC route goes through the same sender check, including
+// dynamically registered queue controls. A guest or subframe never qualifies.
+function handle(channel, callback) {
+  ipcMain.handle(channel, (event, ...args) => {
+    policy.authorize(event, channel, mainWindow, floatBallWindow);
+    policy.validateSimple(channel, args[0]);
+    return callback(event, ...args);
+  });
+}
+
+function runtimeConfig() {
+  return { ...config, proxy: { ...config.proxy }, tempRoot: path.join(APP_DATA_DIR, 'temp') };
+}
+
+function outsideCleanup(dir) {
+  return policy.outputAllowed(APP_DATA_DIR, dir);
 }
 
 // ---------- 窗口创建 ----------
@@ -122,15 +130,17 @@ function createWindow() {
     icon: path.join(__dirname, 'src', 'renderer', 'assets', 'icon.ico'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: true, // 启用 <webview> 内嵌浏览器
     },
   });
 
+  secureWindow(mainWindow, true);
   mainWindow.loadFile(path.join(__dirname, 'src', 'renderer', 'index.html'));
 
-  if (isDev) {
+  if (isDev && process.argv.includes('--dev')) {
     mainWindow.webContents.openDevTools();
   }
 
@@ -140,56 +150,72 @@ function createWindow() {
 }
 
 // ---------- IPC: 配置 ----------
-ipcMain.handle('config:get', () => config);
+handle('config:get', () => policy.publicConfig(config));
 
-ipcMain.handle('config:set', (event, patch) => {
-  config = { ...config, ...patch };
-  // 嵌套对象合并（如 proxy）
-  if (patch.proxy) {
-    config.proxy = { ...DEFAULT_CONFIG.proxy, ...config.proxy, ...patch.proxy };
+handle('config:set', async (event, patch) => {
+  const next = policy.mergeConfig(config, patch, grants.dirs);
+  if (next.licenseServer.url && next.licenseServer.url !== config.licenseServer.url) {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'warning', buttons: ['取消', '保存'], defaultId: 0, cancelId: 0,
+      message: '更改在线验证服务器？启用后会向该地址发送机器码和激活码。',
+      detail: next.licenseServer.url,
+    });
+    if (response !== 1) throw new Error('已取消更改验证服务器');
   }
-  if (patch.licenseServer) {
-    config.licenseServer = { ...DEFAULT_CONFIG.licenseServer, ...config.licenseServer, ...patch.licenseServer };
-  }
-  saveConfig();
-  ensureDataDir();
+  saveConfig(next);
+  config = next;
   scheduler.setLimit(config.maxConcurrent);
-  return config;
+  return policy.publicConfig(config);
 });
 
-ipcMain.handle('config:chooseDir', async () => {
+handle('config:chooseDir', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openDirectory', 'createDirectory'],
   });
   if (!result.canceled && result.filePaths.length > 0) {
-    return result.filePaths[0];
+    const dir = result.filePaths[0];
+    if (!outsideCleanup(dir)) {
+      dialog.showErrorBox('无法选择目录', '请勿将成品保存在应用缓存或临时目录。');
+      return null;
+    }
+    return grants.dirs.add(dir);
   }
   return null;
 });
 
 // ---------- IPC: 剪贴板 ----------
-ipcMain.handle('clipboard:read', () => {
+handle('clipboard:read', () => {
   return clipboard.readText();
 });
 
-ipcMain.handle('clipboard:hasUrl', () => {
+handle('clipboard:hasUrl', () => {
   const text = clipboard.readText().trim();
   return /^https?:\/\/.+/i.test(text);
 });
 
 // ---------- IPC: 打开目录 ----------
-ipcMain.handle('shell:openPath', (event, p) => {
-  shell.openPath(p);
-});
+function openDirectory(dir) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir)) return false;
+  const target = path.resolve(dir);
+  const approved = [config.downloadDir,
+    ...scheduler.list('download').map(t => t.options.downloadDir),
+    ...scheduler.list('converter').map(t => t.options.outputDir || path.dirname(t.options.input))];
+  if (!approved.some(p => path.resolve(p) === target) && !grants.dirs.has(target)) return false;
+  if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) return false;
+  return shell.openPath(target).then(error => !error);
+}
 
-ipcMain.handle('shell:showItemInFolder', (event, p) => {
-  shell.showItemInFolder(p);
+handle('shell:openPath', (event, dir) => openDirectory(dir));
+handle('shell:showItemInFolder', (event, file) => {
+  if (typeof file !== 'string' || ![...scheduler.tasks.values()].some(t => t.output === file)) return false;
+  shell.showItemInFolder(file);
+  return true;
 });
 
 // ---------- IPC: yt-dlp 解析 ----------
 // Cookie failures remain visible; never silently retry as an anonymous user.
-ipcMain.handle('ytdlp:parse', async (event, url) => {
-  const result = await ytdlp.parse(url, { ...config, proxy: { ...config.proxy } }, TOOLS);
+handle('ytdlp:parse', async (event, url) => {
+  const result = await ytdlp.parse(url, runtimeConfig(), TOOLS);
   if (!result.success) toolsModule.log('warn', '解析失败: ' + result.code);
   return result;
 });
@@ -202,8 +228,13 @@ function sendToMain(channel, data) {
 const scheduler = new Scheduler({
   limit: config.maxConcurrent,
   run(task, controls) {
+    const dir = task.kind === 'download' ? task.options.downloadDir
+      : task.options.outputDir || path.dirname(task.options.input);
+    if (!outsideCleanup(dir)) {
+      return { success: false, code: 'OUTPUT_DIR', error: '原输出目录不可用或位于应用缓存中，请恢复原目录后重试或重新选择目录创建任务。' };
+    }
     if (task.kind === 'download') {
-      return download.runDownload(task, controls, config, TOOLS).then(result => {
+      return download.runDownload(task, controls, runtimeConfig(), TOOLS).then(result => {
         if (!controls.signal.aborted) toolsModule.log(result.success ? 'info' : 'error', task.taskId + ': ' + (result.code || 'COMPLETED'));
         return result;
       });
@@ -221,9 +252,9 @@ const scheduler = new Scheduler({
 });
 
 for (const kind of ['download', 'converter']) {
-  ipcMain.handle(kind + ':list', () => scheduler.list(kind));
+  handle(kind + ':list', () => scheduler.list(kind));
   for (const action of ['pause', 'resume', 'retry', 'remove']) {
-    ipcMain.handle(kind + ':' + action, (event, id) => {
+    handle(kind + ':' + action, (event, id) => {
       const ok = scheduler.control(kind, action, id);
       if (kind === 'download') broadcastFloatballCount();
       return ok;
@@ -231,7 +262,9 @@ for (const kind of ['download', 'converter']) {
   }
 }
 
-ipcMain.handle('download:start', async (event, opts) => {
+handle('download:start', async (event, opts) => {
+  policy.validateDownload(opts);
+  if (!outsideCleanup(config.downloadDir)) return ytdlp.failure('OUTPUT_FAILED');
   const invalid = download.checkDownload(opts, config, TOOLS);
   if (invalid) return invalid;
   // 在线校验当前授权（若配置了在线验证服务器，可远程吊销/更新档位）
@@ -253,7 +286,7 @@ ipcMain.handle('download:start', async (event, opts) => {
 });
 
 // ---------- IPC: 工具可用性检测 ----------
-ipcMain.handle('tools:check', async () => {
+handle('tools:check', async () => {
   const results = {};
   for (const [name, p] of Object.entries(TOOLS)) {
     results[name] = fs.existsSync(p);
@@ -263,12 +296,12 @@ ipcMain.handle('tools:check', async () => {
 
 // ---------- IPC: Cookie 检测 ----------
 // Cookie 实际读取由 yt-dlp --cookies-from-browser 处理，这里只检测浏览器是否安装
-ipcMain.handle('cookies:detectBrowsers', async () => {
+handle('cookies:detectBrowsers', async () => {
   return cookieModule.detectBrowsers();
 });
 
 // 仅检测浏览器配置文件存在，不验证 Cookie 能否读取或解密
-ipcMain.handle('cookies:extract', async (event, { browser } = {}) => {
+handle('cookies:extract', async (event, { browser } = {}) => {
   const browserName = browser || config.cookieBrowser || 'chrome';
   const installed = cookieModule.detectBrowsers();
   if (!installed[browserName]) {
@@ -282,12 +315,16 @@ ipcMain.handle('cookies:extract', async (event, { browser } = {}) => {
 });
 
 // ---------- IPC: 系统代理检测 ----------
-ipcMain.handle('proxy:getSystem', async () => {
+handle('proxy:getSystem', async () => {
   // 读取 Windows 系统代理设置（通过注册表或环境变量）
   try {
-    const { execSync } = require('child_process');
-    // 通过 reg query 读取代理设置
-    const output = execSync('reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" /v ProxyServer', {
+    const { execFileSync } = require('node:child_process');
+    if (process.platform !== 'win32' || !path.isAbsolute(process.env.SystemRoot)) throw new Error('Windows registry unavailable');
+    const reg = path.join(process.env.SystemRoot, 'System32', 'reg.exe');
+    const output = execFileSync(reg, [
+      'query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings', '/v', 'ProxyServer',
+    ], {
+      windowsHide: true,
       encoding: 'utf-8',
       timeout: 5000,
     });
@@ -326,7 +363,7 @@ ipcMain.handle('proxy:getSystem', async () => {
 // ================= 视频转换器 IPC =================
 
 // 添加视频文件（文件选择对话框）
-ipcMain.handle('converter:addFiles', async () => {
+handle('converter:addFiles', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '选择视频文件',
     properties: ['openFile', 'multiSelections'],
@@ -336,21 +373,23 @@ ipcMain.handle('converter:addFiles', async () => {
     ],
   });
   if (result.canceled) return [];
-  return result.filePaths;
+  return result.filePaths.map(file => grants.inputs.add(file));
 });
 
 // 添加整个目录（扫描视频文件）
-ipcMain.handle('converter:addFolder', async () => {
+handle('converter:addFolder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '选择视频目录',
     properties: ['openDirectory'],
   });
   if (result.canceled || result.filePaths.length === 0) return [];
-  return converterModule.scanVideoFiles(result.filePaths[0]);
+  const files = converterModule.scanVideoFiles(result.filePaths[0]);
+  for (const file of files) grants.inputs.add(file.path);
+  return files;
 });
 
 // 选择字幕文件
-ipcMain.handle('converter:chooseSubtitle', async () => {
+handle('converter:chooseSubtitle', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '选择字幕文件',
     properties: ['openFile'],
@@ -359,19 +398,26 @@ ipcMain.handle('converter:chooseSubtitle', async () => {
     ],
   });
   if (result.canceled || result.filePaths.length === 0) return null;
-  return result.filePaths[0];
+  return grants.subtitles.add(result.filePaths[0]);
 });
 
 // 探测媒体信息
-ipcMain.handle('converter:probe', async (event, filePath) => {
+const previewController = new AbortController();
+let previewQueue = Promise.resolve();
+handle('converter:probe', async (event, filePath) => {
+  policy.assertAllowed(grants.inputs.has(filePath));
   if (!fs.existsSync(TOOLS.ffprobe)) {
     return { success: false, error: 'ffprobe 未安装，请将 ffmpeg 放到 resources/ffmpeg/' };
   }
-  return converterModule.probeFile(TOOLS.ffprobe, filePath);
+  previewQueue = previewQueue.then(() => converterModule.probeFile(TOOLS.ffprobe, filePath, { signal: previewController.signal }));
+  return previewQueue;
 });
 
 // 开始转换
-ipcMain.handle('converter:start', async (event, job) => {
+handle('converter:start', async (event, job) => {
+  policy.validateConversion(job, grants);
+  policy.assertAllowed(outsideCleanup(job.outputDir || path.dirname(job.input)));
+  if (!fs.existsSync(TOOLS.ffprobe)) return { success: false, error: '缺少 FFprobe，无法校验成品' };
   if (!fs.existsSync(TOOLS.ffmpeg)) {
     return { success: false, error: 'ffmpeg 未安装，请将 ffmpeg 放到 resources/ffmpeg/' };
   }
@@ -379,27 +425,21 @@ ipcMain.handle('converter:start', async (event, job) => {
   return { success: true, taskId: task.taskId, task };
 });
 
-ipcMain.handle('converter:cancel', (event, taskId) => scheduler.control('converter', 'pause', taskId));
-ipcMain.handle('converter:cancelAll', () => scheduler.pauseAll('converter'));
+handle('converter:cancel', (event, taskId) => scheduler.control('converter', 'pause', taskId));
+handle('converter:cancelAll', () => scheduler.pauseAll('converter'));
 
 // 打开输出目录
-ipcMain.handle('converter:openOutput', async (event, dir) => {
-  if (dir && fs.existsSync(dir)) {
-    shell.openPath(dir);
-    return true;
-  }
-  return false;
-});
+handle('converter:openOutput', (event, dir) => openDirectory(dir));
 
 // ================= 内嵌浏览器 IPC =================
 
 // 获取已嗅探到的媒体列表
-ipcMain.handle('browser:getMedia', () => {
+handle('browser:getMedia', () => {
   return browserModule.getDetectedMedia();
 });
 
 // 清空嗅探列表
-ipcMain.handle('browser:clearMedia', () => {
+handle('browser:clearMedia', () => {
   browserModule.clearDetectedMedia();
   return true;
 });
@@ -407,33 +447,44 @@ ipcMain.handle('browser:clearMedia', () => {
 // ================= 辅助工具 IPC =================
 
 // --- 批量重命名 ---
-ipcMain.handle('rename:chooseDir', async () => {
+handle('rename:chooseDir', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: '选择要操作的目录',
     properties: ['openDirectory'],
   });
   if (result.canceled || result.filePaths.length === 0) return null;
-  return result.filePaths[0];
+  return grants.rename.add(result.filePaths[0]);
 });
 
-ipcMain.handle('rename:preview', (event, dir, op) => {
-  toolsModule.log('info', `预览重命名: ${dir} (${op.type})`);
+handle('rename:preview', (event, dir, op) => {
+  policy.assertAllowed(grants.rename.has(dir));
+  policy.validateRename(op, false);
   return toolsModule.previewRename(dir, op);
 });
 
-ipcMain.handle('rename:apply', (event, dir, op) => {
-  toolsModule.log('info', `执行重命名: ${dir} (${op.type})`);
+handle('rename:apply', (event, dir, op) => {
+  policy.assertAllowed(grants.rename.has(dir));
+  policy.validateRename(op, true);
   const result = toolsModule.applyRename(dir, op);
   toolsModule.log(result.success ? 'info' : 'error', `重命名完成: ${result.renamed} 个文件`);
   return result;
 });
 
 // --- 系统清理 ---
-ipcMain.handle('clean:scan', () => {
+handle('clean:scan', () => {
   return toolsModule.scanClean(config.cacheDir);
 });
 
-ipcMain.handle('clean:run', (event, categories) => {
+handle('clean:run', async (event, categories) => {
+  if (categories.includes('cache') && !outsideCleanup(config.downloadDir)) {
+    return { success: false, error: '请先确认下载目录可用，且位于应用缓存之外。' };
+  }
+  const labels = { temp: '本应用遗留临时文件', cache: '本应用缓存', recycle: '系统回收站中的全部文件' };
+  const { response } = await dialog.showMessageBox(mainWindow, {
+    type: 'warning', buttons: ['取消', '确认清理'], defaultId: 0, cancelId: 0,
+    message: '以下内容将永久删除', detail: categories.map(key => labels[key]).join('、'),
+  });
+  if (response !== 1) return { success: false, error: '已取消清理' };
   toolsModule.log('info', `执行清理: ${categories.join(', ')}`);
   const result = toolsModule.runClean(categories, config.cacheDir);
   toolsModule.log('info', `清理完成，释放 ${toolsModule.formatBytes(result.freed)}`);
@@ -441,22 +492,16 @@ ipcMain.handle('clean:run', (event, categories) => {
 });
 
 // --- 诊断 ---
-ipcMain.handle('diagnose:run', () => {
-  const toolPaths = {};
-  for (const [name, p] of Object.entries(TOOLS)) {
-    toolPaths[name] = fs.existsSync(p);
-  }
-  return toolsModule.runDiagnose({ tools: toolPaths, config });
-});
+handle('diagnose:run', () => toolsModule.runDiagnose({ tools: TOOLS, config }));
 
 // 导出日志到桌面
-ipcMain.handle('diagnose:exportLog', async () => {
+handle('diagnose:exportLog', async () => {
   const desktop = app.getPath('desktop');
   const logPath = path.join(desktop, `XGetClone_log_${Date.now()}.txt`);
   try {
     const lines = toolsModule.getLogs().map((l) => `[${l.time}] [${l.level}] ${l.message}`);
     const content = 'XGet Clone 运行日志\n' + '='.repeat(40) + '\n' + lines.join('\n');
-    fs.writeFileSync(logPath, content, 'utf-8');
+    fs.writeFileSync(logPath, content, { encoding: 'utf8', flag: 'wx' });
     shell.showItemInFolder(logPath);
     return { success: true, path: logPath };
   } catch (e) {
@@ -465,11 +510,10 @@ ipcMain.handle('diagnose:exportLog', async () => {
 });
 
 // --- 运行日志 ---
-ipcMain.handle('log:get', () => toolsModule.getLogs());
-ipcMain.handle('log:clear', () => { toolsModule.clearLogs(); return true; });
+handle('log:get', () => toolsModule.getLogs());
+handle('log:clear', () => { toolsModule.clearLogs(); return true; });
 
 // --- 悬浮球 ---
-let floatBallWindow = null;
 
 function createFloatBall() {
   if (floatBallWindow && !floatBallWindow.isDestroyed()) return floatBallWindow;
@@ -482,17 +526,19 @@ function createFloatBall() {
     skipTaskbar: true,
     transparent: true,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'src', 'main', 'float-preload.js'),
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
     },
   });
+  secureWindow(floatBallWindow, false);
   floatBallWindow.loadFile(path.join(__dirname, 'src', 'renderer', 'floatball.html'));
   floatBallWindow.on('closed', () => { floatBallWindow = null; });
   return floatBallWindow;
 }
 
-ipcMain.handle('floatball:toggle', () => {
+handle('floatball:toggle', () => {
   if (floatBallWindow && !floatBallWindow.isDestroyed()) {
     floatBallWindow.close();
     return false;
@@ -501,13 +547,13 @@ ipcMain.handle('floatball:toggle', () => {
   return true;
 });
 
-ipcMain.handle('floatball:getState', () => {
+handle('floatball:getState', () => {
   return !!(floatBallWindow && !floatBallWindow.isDestroyed());
 });
 
 // 悬浮球控制下载
-ipcMain.handle('download:pauseAll', () => scheduler.pauseAll('download'));
-ipcMain.handle('download:getActiveCount', () => scheduler.counts());
+handle('download:pauseAll', () => scheduler.pauseAll('download'));
+handle('download:getActiveCount', () => scheduler.counts());
 
 function broadcastFloatballCount() {
   if (floatBallWindow && !floatBallWindow.isDestroyed()) {
@@ -515,36 +561,37 @@ function broadcastFloatballCount() {
   }
 }
 
-ipcMain.handle('floatball:showMain', () => {
-  if (mainWindow) {
-    mainWindow.show();
-    mainWindow.focus();
-  }
+function showMain() {
+  if (!mainWindow || mainWindow.isDestroyed()) createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
   return true;
-});
+}
+
+handle('floatball:showMain', showMain);
 
 // ================= 授权 / 付费 IPC =================
-ipcMain.handle('license:get', () => {
+handle('license:get', () => {
   return {
-    ...licenseModule.getLicense(),
+    level: licenseModule.getLevel(),
+    expireAt: licenseModule.getLicense().expireAt,
     machineId: licenseModule.getMachineId(),
     freeLimits: licenseModule.FREE_LIMITS,
     dailyCount: licenseModule.getDailyCount(),
-    serverConfig: config.licenseServer, // 返回服务器配置供设置页展示
   };
 });
 
-ipcMain.handle('license:activate', async (event, code) => {
-  toolsModule.log('info', `尝试激活: ${String(code).slice(0, 12)}...`);
+handle('license:activate', async (event, code) => {
   const result = await licenseModule.activate(code, config.licenseServer);
   toolsModule.log(result.success ? 'info' : 'error', result.success
     ? `激活成功: ${result.level}（${result.source === 'online' ? '在线' : '本地'}验证）`
-    : `激活失败: ${result.error}`);
+    : '激活失败');
   return result;
 });
 
 // 在线校验当前授权（下载前调用，可远程吊销）
-ipcMain.handle('license:refreshOnline', async () => {
+handle('license:refreshOnline', async () => {
   if (!config.licenseServer || !config.licenseServer.enabled || !config.licenseServer.url) {
     return { source: 'local', note: '未配置在线验证服务器' };
   }
@@ -577,14 +624,11 @@ function restoreTasks() {
 
 // ---------- 应用生命周期 ----------
 // 禁用 GPU 硬件加速（兼容沙箱/虚拟环境，避免 GPU 进程崩溃）
+app.enableSandbox();
 app.disableHardwareAcceleration();
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(() => {
-  app.on('second-instance', () => {
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.show();
-    mainWindow?.focus();
-  });
+  app.on('second-instance', showMain);
   // app ready 后才能调用 getPath
   APP_DATA_DIR = path.join(app.getPath('userData'), 'XGetClone');
   CONFIG_FILE = path.join(APP_DATA_DIR, 'config.json');
@@ -594,25 +638,26 @@ else app.whenReady().then(() => {
   if (!DEFAULT_CONFIG.cacheDir) {
     DEFAULT_CONFIG.cacheDir = path.join(APP_DATA_DIR, 'cache');
   }
-  // 合并默认值，但空值不覆盖正确路径
-  config = { ...DEFAULT_CONFIG, ...config };
-  if (!config.downloadDir) config.downloadDir = DEFAULT_CONFIG.downloadDir;
-  if (!config.cacheDir) config.cacheDir = DEFAULT_CONFIG.cacheDir;
-
-  ensureDataDir();
+  config = { ...DEFAULT_CONFIG };
   loadConfig();
+  // A disconnected output volume must never block the task list or settings.
+  for (const dir of [APP_DATA_DIR, config.cacheDir, path.join(APP_DATA_DIR, 'temp'), config.downloadDir]) {
+    try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); }
+    catch { toolsModule.log('warn', 'DIRECTORY_UNAVAILABLE'); }
+  }
+  if (!outsideCleanup(config.downloadDir)) {
+    dialog.showErrorBox('下载目录不可用', '请连接原磁盘或在设置中重新选择下载目录。现有任务保留原路径。');
+  }
   scheduler.setLimit(config.maxConcurrent);
   restoreTasks();
-  ensureDataDir(); // loadConfig 后再次确保目录存在
 
   // 初始化授权与下载计数
   licenseModule.initLicense(path.join(APP_DATA_DIR, 'license.dat'));
   licenseModule.initDailyCounter(path.join(APP_DATA_DIR, 'daily.dat'));
 
-  createWindow();
-
-  // 初始化浏览器媒体嗅探（监听 webview 的网络响应）
+  secureSessions(session);
   browserModule.initMediaSniffer(() => mainWindow);
+  createWindow();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -625,7 +670,12 @@ app.on('before-quit', () => {
   scheduler.pauseAll('download');
   scheduler.pauseAll('converter');
 });
-app.on('will-quit', () => scheduler.closeStore());
+app.on('will-quit', () => {
+  previewController.abort();
+  processControl.stopAll();
+  converterModule.cancelAll();
+  scheduler.closeStore();
+});
 
 app.on('window-all-closed', () => {
   scheduler.pauseAll('download');

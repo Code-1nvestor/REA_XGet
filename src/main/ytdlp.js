@@ -2,7 +2,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { spawn } = require('node:child_process');
+const { launch, childEnv } = require('./process-control');
 
 const BROWSERS = new Set(['chrome', 'edge', 'firefox', 'brave', 'opera', 'vivaldi']);
 const ERRORS = {
@@ -26,6 +27,7 @@ const ERRORS = {
   AUTH_REQUIRED: ['网站要求登录或验证真人', '请先在浏览器中确认视频能播放，再在设置中启用“使用浏览器 Cookie”、选择该浏览器并关闭隐私模式。保存后完全退出浏览器，再点解析。'],
   RUNTIME_FAILED: ['视频站点的脚本验证未完成', '请确认运行组件未被安全软件阻止；站点可能已更新，需要更新 yt-dlp 及其脚本组件。'],
   TIMEOUT: ['解析等待超时', '请检查网络和代理是否可用，然后重试。'],
+  DOWNLOAD_TIMEOUT: ['下载或合并长时间没有进展', '请检查网络和磁盘后重试，已下载的片段将保留。'],
   NETWORK: ['无法连接视频网站', '请检查网络及代理设置。浏览器能播放不一定代表软件使用了相同代理。'],
   UNAVAILABLE: ['视频不可用或受访问限制', '请确认链接正确，且当前账户和地区有权访问该视频。'],
   OUTPUT_INVALID: ['解析器没有返回有效的视频信息', '请重试；若持续出现，请更新解析组件。'],
@@ -55,7 +57,7 @@ function validate(url, config, tools, exists = fs.existsSync) {
 
 function commonArgs(config, tools) {
   const args = [
-    '--ignore-config', '--no-cache-dir', '--no-remote-components', '--encoding', 'utf-8',
+    '--ignore-config', '--no-plugin-dirs', '--no-cache-dir', '--no-remote-components', '--encoding', 'utf-8',
     '--no-js-runtimes', '--js-runtimes', `node:${tools.node}`,
     '--ffmpeg-location', path.dirname(tools.ffmpeg),
   ];
@@ -91,21 +93,48 @@ function classifyError(error, stderr = '', config = {}) {
   return failure('UNKNOWN');
 }
 
-function createContext() {
-  const base = fs.realpathSync(os.tmpdir());
+function createContext(tempRoot) {
+  if (tempRoot) {
+    fs.mkdirSync(tempRoot, { recursive: true, mode: 0o700 });
+    if (!fs.lstatSync(tempRoot).isDirectory()) throw new Error('Unsafe temporary root');
+  }
+  const base = fs.realpathSync(tempRoot || os.tmpdir());
   const dir = fs.mkdtempSync(path.join(base, 'xget-ytdlp-'));
-  const env = { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir };
-  delete env.NODE_OPTIONS;
-  delete env.NODE_PATH;
-  return {
-    env,
-    cleanup() {
-      // Only remove the directory created by this invocation, never the user's temp root.
-      if (!fs.existsSync(dir)) return;
-      if (fs.realpathSync(dir) !== dir || path.dirname(dir) !== base || !path.basename(dir).startsWith('xget-ytdlp-')) throw new Error('Unsafe temporary path');
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-    },
-  };
+  function cleanup() {
+    // Only remove the directory created by this invocation, never the user's temp root.
+    if (!fs.existsSync(dir)) return;
+    if (fs.realpathSync(dir) !== dir || path.dirname(dir) !== base || !path.basename(dir).startsWith('xget-ytdlp-')) throw new Error('Unsafe temporary path');
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+  try {
+    fs.writeFileSync(path.join(dir, '.xget-owner.json'), JSON.stringify({
+      pid: process.pid, name: path.basename(dir),
+    }), { flag: 'wx', mode: 0o600 });
+    const env = { ...childEnv(), TEMP: dir, TMP: dir, TMPDIR: dir };
+    return { env, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+// Node's execFile timeout terminates only the immediate child. Keep the same
+// bounded capture contract while managing the entire yt-dlp process group.
+function capture(file, args, options, callback) {
+  const job = launch(options.spawn || spawn, file, args, options);
+  const chunks = [];
+  let size = 0, stderr = '', error;
+  job.proc.once('error', err => { error = err; });
+  job.proc.stdout.on('data', bytes => {
+    size += bytes.length;
+    if (size > options.maxBuffer) job.stop('OUTPUT_INVALID');
+    else chunks.push(bytes);
+  });
+  job.proc.stderr.on('data', bytes => { stderr = (stderr + bytes).slice(-8000); });
+  job.proc.once('close', code => {
+    const failure = error || (code === 0 ? null : { code });
+    callback(failure, Buffer.concat(chunks).toString('utf8'), stderr, job.reason);
+  });
 }
 
 function publicInfo(info) {
@@ -125,20 +154,23 @@ async function parse(url, config, tools, dependencies = {}) {
   if (invalid) return invalid;
   let context;
   try {
-    context = (dependencies.createContext || createContext)();
+    context = (dependencies.createContext || createContext)(config.tempRoot);
     const args = [...commonArgs(config, tools), '--skip-download', '--dump-json', '--no-playlist', '--socket-timeout', '20'];
     args.push('--', url);
-    const { error, stdout, stderr } = await new Promise(resolve => {
-      (dependencies.execFile || execFile)(tools.ytDlp, args, {
-        maxBuffer: 10 * 1024 * 1024, timeout: 60000, windowsHide: true, encoding: 'utf8', env: context.env,
-      }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+    const { error, stdout, stderr, reason } = await new Promise(resolve => {
+      (dependencies.execFile || capture)(tools.ytDlp, args, {
+        maxBuffer: 10 * 1024 * 1024, timeout: 60000, env: context.env, signal: dependencies.signal,
+        spawn: dependencies.spawn,
+      }, (error, stdout, stderr, reason) => resolve({ error, stdout, stderr, reason }));
     });
+    if (reason) return failure(reason);
     if (error) return classifyError(error, stderr, config);
     try {
       const infos = stdout.trim().split(/\r?\n/).filter(Boolean).map(line => publicInfo(JSON.parse(line)));
       return infos.length ? { success: true, infos } : failure('OUTPUT_INVALID');
     } catch { return failure('OUTPUT_INVALID'); }
   } catch (error) {
+    if (dependencies.signal?.aborted) return failure('CANCELLED');
     return classifyError(error, '', config);
   } finally {
     try { context?.cleanup(); } catch { console.warn('[yt-dlp] TEMP_CLEANUP_FAILED'); }

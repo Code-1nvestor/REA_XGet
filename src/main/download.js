@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { launch } = require('./process-control');
 const { StringDecoder } = require('node:string_decoder');
 const { probeFile } = require('./converter');
 const { publishFile } = require('./file-safety');
@@ -9,6 +10,8 @@ const ytdlp = require('./ytdlp');
 const formats = require('../shared/format-selection');
 
 const MARKER = 'XGET_FILE:';
+const DOWNLOAD_IDLE = 5 * 60 * 1000;
+const POSTPROCESS_IDLE = 60 * 60 * 1000;
 const SUBTITLE = /\.(?:vtt|srt|ass|ssa|ttml|srv[123]|json3|lrc|sbv)$/i;
 const MEDIA = /\.(?:mp4|m4[av]|mkv|webm|mov|avi|ts|mpeg|mpg|flv|3gp|wmv|asf|mp3|aac|opus|ogg|oga|ogv|flac|wav|mka|weba|alac|wma)$/i;
 
@@ -56,30 +59,43 @@ function buildArgs(options, config, tools) {
   return args;
 }
 
+const WORKER_MARKER = '.xget-active';
+
 function stageDirectory({ taskId, options, attempt }) {
   if (!/^[a-f0-9-]{36}$/.test(taskId)) throw new Error('Invalid task ID');
-  const dir = path.join(fs.realpathSync(options.downloadDir), '.xget-download-' + taskId);
-  try {
-    fs.mkdirSync(dir, { mode: 0o700 });
-  } catch (error) {
-    if (error.code !== 'EEXIST' || !(attempt > 1) || !fs.lstatSync(dir).isDirectory()) throw error;
-    // Do not resume into a replaced file, junction, or link to another user's file.
-    for (const name of fs.readdirSync(dir)) {
-      const stat = fs.lstatSync(path.join(dir, name));
-      if (!stat.isFile() || stat.nlink !== 1) throw new Error('Unsafe staging file');
+  const base = path.join(fs.realpathSync(options.downloadDir), '.xget-download-' + taskId);
+  // A killed host cannot prove its old child has stopped. Never write into a
+  // directory with a live or stale marker. Regular pauses clear it on close.
+  for (let n = 0; n < 100; n++) {
+    const dir = n ? base + '-' + n : base;
+    try {
+      fs.mkdirSync(dir, { mode: 0o700 });
+    } catch (error) {
+      if (error.code !== 'EEXIST' || !(attempt > 1) || !fs.lstatSync(dir).isDirectory()) throw error;
+      const entries = fs.readdirSync(dir);
+      if (entries.includes(WORKER_MARKER)) continue;
+      for (const name of entries) {
+        const stat = fs.lstatSync(path.join(dir, name));
+        if (!stat.isFile() || stat.nlink !== 1) throw new Error('Unsafe staging file');
+      }
     }
+    fs.writeFileSync(path.join(dir, WORKER_MARKER), '', { flag: 'wx', mode: 0o600 });
+    return dir;
   }
-  return dir;
+  throw new Error('No available staging directory');
 }
 
-function transfer(proc, { signal, stage, report }, config) {
+function transfer(job, { stage, report }, config) {
   return new Promise(resolve => {
+    const { proc } = job;
     const paths = new Set();
     const decoder = new StringDecoder('utf8');
     let buffer = '', stderr = '', startError, invalid = false;
-    const stop = () => proc.kill('SIGKILL');
-    signal.addEventListener('abort', stop, { once: true });
+    let idle = DOWNLOAD_IDLE;
     function readLine(line) {
+      if (line.startsWith('[download]')) idle = DOWNLOAD_IDLE;
+      // FFmpeg may stay silent for a long time on large files.
+      if (/^\[(Merger|ExtractAudio|VideoRemuxer|EmbedThumbnail|Fixup\w*)\]/.test(line)) idle = POSTPROCESS_IDLE;
       if (line.startsWith(MARKER)) {
         try {
           const name = JSON.parse(line.slice(MARKER.length));
@@ -98,10 +114,14 @@ function transfer(proc, { signal, stage, report }, config) {
       buffer = lines.pop();
       if (buffer.length > 65536) { invalid = true; buffer = ''; }
       lines.forEach(readLine);
+      job.refresh(idle);
     });
-    proc.stderr.on('data', data => { stderr = (stderr + data).slice(-8000); });
+    proc.stderr.on('data', data => {
+      stderr = (stderr + data).slice(-8000);
+      job.refresh(idle);
+    });
     proc.once('close', code => {
-      signal.removeEventListener('abort', stop);
+      if (job.reason) return resolve(ytdlp.failure(job.reason === 'TIMEOUT' ? 'DOWNLOAD_TIMEOUT' : job.reason));
       readLine(buffer + decoder.end());
       if (startError || code !== 0) return resolve(ytdlp.classifyError(startError, stderr, config));
       resolve(invalid ? ytdlp.failure('OUTPUT_MISSING') : { success: true, paths });
@@ -164,14 +184,14 @@ async function runDownload(task, controls, config, tools, deps = {}) {
   try {
     signal.throwIfAborted();
     dir = stageDirectory(task);
-    context = (deps.createContext || ytdlp.createContext)();
-    let proc;
+    context = (deps.createContext || ytdlp.createContext)(config.tempRoot);
+    let job;
     try {
-      proc = (deps.spawn || spawn)(tools.ytDlp, buildArgs(options, config, tools), {
-        cwd: dir, env: context.env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      job = launch(deps.spawn || spawn, tools.ytDlp, buildArgs(options, config, tools), {
+        cwd: dir, env: context.env, signal, timeout: DOWNLOAD_IDLE,
       });
     } catch (error) { return ytdlp.classifyError(error, '', config); }
-    const result = await transfer(proc, controls, config);
+    const result = await transfer(job, controls, config);
     signal.throwIfAborted();
     if (!result.success) return result;
     stage('checking');
@@ -179,9 +199,10 @@ async function runDownload(task, controls, config, tools, deps = {}) {
     signal.throwIfAborted();
     if (!verified.success) {
       // Keep suspect files separate so --no-overwrites cannot reuse them on retry.
-      if (fs.readdirSync(dir).length) {
+      if (fs.readdirSync(dir).some(name => name !== WORKER_MARKER)) {
         const quarantine = fs.mkdtempSync(path.join(path.dirname(dir), '.xget-download-invalid-'));
         fs.renameSync(dir, path.join(quarantine, 'unverified'));
+        dir = path.join(quarantine, 'unverified');
       }
       return verified;
     }
@@ -199,6 +220,7 @@ async function runDownload(task, controls, config, tools, deps = {}) {
   } finally {
     try { context?.cleanup(); } catch { console.warn('TEMP_CLEANUP_FAILED'); }
     if (dir) {
+      try { fs.unlinkSync(path.join(dir, WORKER_MARKER)); } catch { /* recovered in a fresh directory */ }
       try { fs.rmdirSync(dir); } catch { /* keep partial files for resume */ }
     }
   }

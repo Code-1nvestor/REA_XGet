@@ -139,3 +139,18 @@ test('aborting during FFprobe prevents publication', async t => {
   assert.equal((await result).code, 'CANCELLED');
   assert.equal(fs.existsSync(path.join(root, 'clip.mp4')), false);
 });
+
+test('a crashed worker with a stale marker can never share partial files with a recovered job', async t => {
+  const { start } = fixture(t);
+  const old = start();
+  old.write('video.mp4.part', 'still in use');
+  const recovered = start();
+  assert.notEqual(recovered.cwd, old.cwd);
+  assert.equal(fs.existsSync(path.join(recovered.cwd, 'video.mp4.part')), false);
+  recovered.write('video.mp4');
+  recovered.emit('video.mp4');
+  assert.equal((await recovered.close()).success, true);
+  assert.equal(fs.readFileSync(path.join(old.cwd, 'video.mp4.part'), 'utf8'), 'still in use');
+  old.abort();
+  await old.result;
+});

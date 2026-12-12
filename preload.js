@@ -42,8 +42,8 @@ contextBridge.exposeInMainWorld('api', {
     start: (opts) => ipcRenderer.invoke('download:start', opts),
     pauseAll: () => ipcRenderer.invoke('download:pauseAll'),
     getActiveCount: () => ipcRenderer.invoke('download:getActiveCount'),
-    onProgress: (cb) => ipcRenderer.on('download:progress', (e, data) => cb(data)),
-    onCount: (cb) => ipcRenderer.on('download:count', (e, data) => cb(data)),
+    onProgress: (cb) => { ipcRenderer.on('download:progress', (e, data) => cb(data)); },
+    onCount: (cb) => { ipcRenderer.on('download:count', (e, data) => cb(data)); },
   },
   // 工具检测 + 辅助工具
   tools: {
@@ -80,13 +80,13 @@ contextBridge.exposeInMainWorld('api', {
     cancel: (taskId) => ipcRenderer.invoke('converter:cancel', taskId),
     cancelAll: () => ipcRenderer.invoke('converter:cancelAll'),
     openOutput: (dir) => ipcRenderer.invoke('converter:openOutput', dir),
-    onProgress: (cb) => ipcRenderer.on('converter:progress', (e, data) => cb(data)),
+    onProgress: (cb) => { ipcRenderer.on('converter:progress', (e, data) => cb(data)); },
   },
   // 内嵌浏览器
   browser: {
     getMedia: () => ipcRenderer.invoke('browser:getMedia'),
     clearMedia: () => ipcRenderer.invoke('browser:clearMedia'),
-    onMediaDetected: (cb) => ipcRenderer.on('browser:mediaDetected', (e, data) => cb(data)),
+    onMediaDetected: (cb) => { ipcRenderer.on('browser:mediaDetected', (e, data) => cb(data)); },
   },
   // 悬浮球
   floatball: {

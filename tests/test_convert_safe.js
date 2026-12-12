@@ -57,3 +57,16 @@ test('missing tool, probe cancellation or FFmpeg error publishes nothing', async
   assert.equal((await convertFile(ffmpeg, ffprobe, { ...job, format: 'mp4', subtitle: missing, subtitleMode: 'soft' })).success, false);
   assert.deepEqual(fs.readdirSync(dir), [path.basename(input)]);
 });
+
+test('soft and burned subtitles handle quotes and filter punctuation in selected filenames', async t => {
+  const { input, dir } = sample(t);
+  const subtitle = path.join(dir, "片名's [测试],字幕.srt");
+  fs.writeFileSync(subtitle, '1\n00:00:00,000 --> 00:00:00,300\nSample\n');
+  for (const subtitleMode of ['soft', 'burn']) {
+    const r = await convertFile(ffmpeg, ffprobe, { input, format: 'mp4', subtitle, subtitleMode });
+    assert.equal(r.success, true, r.error);
+    const metadata = JSON.parse(execFileSync(ffprobe, ['-v', 'error', '-show_streams', '-of', 'json', r.output]));
+    assert.equal(metadata.streams.some(s => s.codec_type === 'subtitle'), subtitleMode === 'soft');
+  }
+  assert.equal(fs.readdirSync(dir).some(n => n.startsWith('.xget-')), false);
+});

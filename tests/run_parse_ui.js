@@ -7,7 +7,8 @@ const base = fs.realpathSync(os.tmpdir());
 const profile = fs.mkdtempSync(path.join(base, 'xget-ui-test-'));
 const env = { ...process.env, XGET_TEST_PROFILE: profile };
 delete env.ELECTRON_RUN_AS_NODE;
-const result = spawnSync(require('electron'), [path.join(__dirname, 'test_parse_ui.js'), '--disable-gpu', '--no-sandbox'], {
+const entry = process.argv.includes('--smoke') ? 'smoke.js' : 'test_parse_ui.js';
+const result = spawnSync(require('electron'), [path.join(__dirname, entry), '--disable-gpu'], {
   env, encoding: 'utf8', timeout: 45000, windowsHide: true,
 });
 // The harness emits no account data or external URLs.
