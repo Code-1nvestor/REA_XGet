@@ -16,7 +16,7 @@ function harness(packaged = false, { missingFfmpeg = false } = {}) {
     process: { platform: 'win32', resourcesPath: 'C:\\Installed App\\resources' },
     require(name) {
       if (name === 'electron') return {
-        app: { isPackaged: packaged, disableHardwareAcceleration() {}, whenReady: () => ({ then() {} }), on() {} },
+        app: { isPackaged: packaged, requestSingleInstanceLock: () => true, disableHardwareAcceleration() {}, whenReady: () => ({ then() {} }), on() {} },
         ipcMain: { handle: (name, cb) => { handlers[name] = cb; } },
       };
       if (name === 'fs') return { existsSync: file => !(missingFfmpeg && /[\\/]ffmpeg\.exe$/.test(file)) };

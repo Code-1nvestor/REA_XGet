@@ -84,3 +84,46 @@ test('daily quota resets at local midnight before admission', t => {
   assert.equal(license.canDownload().allowed, true);
   assert.equal(license.getDailyCount(), 0);
 });
+
+test('database write failure warns once without blocking pause, removal or other workers', async () => {
+  const { s, workers } = fixture();
+  let warnings = 0;
+  s.attachStore({ load: () => [], save() { throw new Error('disk full'); }, close() {} }, () => warnings++);
+  const id = s.add('download', {}).taskId;
+  s.add('converter', {});
+  assert.equal(s.control('download', 'pause', id), true);
+  workers[0].done({ success: false });
+  await flush();
+  assert.equal(workers.length, 2);
+  assert.equal(warnings, 1);
+});
+
+test('SQLite scheduler restart restores options and progress without auto-running', async t => {
+  const { TaskStore } = require('../src/main/task-store');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'xget-schedule-'));
+  const db = path.join(dir, 'tasks.sqlite');
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const first = fixture();
+  first.s.attachStore(new TaskStore(db), assert.fail);
+  const id = first.s.add('download', { url: 'https://example.org/', downloadDir: dir, format: 'best' }).taskId;
+  first.s.add('converter', { jobId: require('node:crypto').randomUUID(), input: path.join(dir, 'clip.mp4'), format: 'mp3' });
+  first.workers[0].report(51);
+  first.s.closeStore();
+  const second = fixture();
+  second.s.attachStore(new TaskStore(db), assert.fail);
+  assert.equal(second.workers.length, 0);
+  assert.equal(second.s.list('converter')[0].status, 'paused');
+  const [task] = second.s.list('download');
+  assert.equal(task.progress, 51);
+  assert.equal(task.status, 'paused');
+  assert.equal(second.s.control('download', 'resume', id), true);
+  assert.equal(second.workers[0].task.options.url, 'https://example.org/');
+  second.workers[0].done({ success: true, output: path.join(dir, 'out.mp4') });
+  await flush();
+  second.s.closeStore();
+  const reopened = new TaskStore(db);
+  assert.equal(reopened.load().find(t => t.taskId === id).status, 'completed');
+  reopened.close();
+});

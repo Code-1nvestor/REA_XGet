@@ -20,7 +20,7 @@
   "author": "REA_XGet Project",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^32.3.3",
+    "electron": "45.7.0",
     "electron-builder": "^25.0.0"
   },
   "build": {

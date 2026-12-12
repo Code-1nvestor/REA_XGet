@@ -54,3 +54,8 @@ Cookies-journal
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Device-local task records and isolated media staging directories.
+tasks.sqlite*
+.xget-convert-*/
+.xget-download-*/

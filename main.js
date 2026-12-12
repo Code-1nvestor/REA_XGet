@@ -2,13 +2,14 @@
  * XGet Clone - Electron 主进程
  * 职责：窗口创建、IPC 通信、子进程管理（yt-dlp/ffmpeg）、配置持久化
  */
-const { app, BrowserWindow, ipcMain, clipboard, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, dialog, shell, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 
 // ---------- Cookie 模块 ----------
 const cookieModule = require('./src/main/cookies');
+const { TaskStore } = require('./src/main/task-store');
 const { Scheduler } = require('./src/main/scheduler');
 const ytdlp = require('./src/main/ytdlp');
 const formatSelection = require('./src/shared/format-selection');
@@ -667,10 +668,40 @@ ipcMain.handle('license:refreshOnline', async () => {
   return licenseModule.refreshOnline(config.licenseServer);
 });
 
+function storageWarning() {
+  toolsModule.log('error', 'TASK_STORAGE_UNAVAILABLE');
+  dialog.showErrorBox('任务记录不可用', '无法安全读写任务数据库。本次将仅使用内存，新增任务和变更无法在重启后恢复。请检查用户目录的磁盘空间、权限及系统加密服务后重启。');
+}
+
+function restoreTasks() {
+  let store;
+  try {
+    // URLs can contain access tokens. Never silently downgrade to plain text.
+    if (!safeStorage.isEncryptionAvailable() ||
+        (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text')) {
+      throw new Error('Secure storage unavailable');
+    }
+    store = new TaskStore(path.join(APP_DATA_DIR, 'tasks.sqlite'), safeStorage);
+    scheduler.attachStore(store, storageWarning);
+    if (store.skipped) {
+      dialog.showErrorBox('部分任务未恢复', `有 ${store.skipped} 条记录无法读取，已保留原记录。`);
+    }
+  } catch {
+    try { store?.close(); } catch { /* leave original database intact */ }
+    storageWarning();
+  }
+}
+
 // ---------- 应用生命周期 ----------
 // 禁用 GPU 硬件加速（兼容沙箱/虚拟环境，避免 GPU 进程崩溃）
 app.disableHardwareAcceleration();
-app.whenReady().then(() => {
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(() => {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.show();
+    mainWindow?.focus();
+  });
   // app ready 后才能调用 getPath
   APP_DATA_DIR = path.join(app.getPath('userData'), 'XGetClone');
   CONFIG_FILE = path.join(APP_DATA_DIR, 'config.json');
@@ -688,6 +719,7 @@ app.whenReady().then(() => {
   ensureDataDir();
   loadConfig();
   scheduler.setLimit(config.maxConcurrent);
+  restoreTasks();
   ensureDataDir(); // loadConfig 后再次确保目录存在
 
   // 初始化授权与下载计数
@@ -705,6 +737,12 @@ app.whenReady().then(() => {
     }
   });
 });
+
+app.on('before-quit', () => {
+  scheduler.pauseAll('download');
+  scheduler.pauseAll('converter');
+});
+app.on('will-quit', () => scheduler.closeStore());
 
 app.on('window-all-closed', () => {
   scheduler.pauseAll('download');

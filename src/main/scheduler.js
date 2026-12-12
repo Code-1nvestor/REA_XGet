@@ -7,10 +7,36 @@ class Scheduler {
     this.tasks = new Map();
     this.running = new Map();
     this.queue = [];
+    this.lastSaved = new Map();
     this.run = run;
     this.notify = notify;
     this.progress = progress;
     this.setLimit(limit);
+  }
+
+  attachStore(store, onError) {
+    const recovered = store.load();
+    for (const task of recovered) this.tasks.set(task.taskId, task);
+    this.store = store;
+    this.onStoreError = onError;
+  }
+
+  closeStore() {
+    const store = this.store;
+    this.store = null;
+    store?.close();
+  }
+
+  persist(task, remove = false) {
+    if (!this.store) return;
+    try {
+      if (remove) this.store.remove(task.taskId);
+      else this.store.save(task);
+    } catch {
+      // A disk failure must not strand a worker or make a failed save look durable.
+      try { this.closeStore(); } catch { /* already disabled */ }
+      this.onStoreError();
+    }
   }
 
   setLimit(limit) {
@@ -24,6 +50,8 @@ class Scheduler {
 
   update(task, changes) {
     const next = { ...task, ...changes, revision: task.revision + 1 };
+    this.persist(next);
+    this.lastSaved.delete(task.taskId);
     this.tasks.set(task.taskId, next);
     this.notify(next);
   }
@@ -49,6 +77,8 @@ class Scheduler {
       return true;
     }
     if (action === 'remove') {
+      this.persist(task, true);
+      this.lastSaved.delete(id);
       this.tasks.delete(id);
     } else if (action === 'pause' && (task.status === 'waiting' || ACTIVE.has(task.status))) {
       this.update(task, { status: 'paused' });
@@ -99,6 +129,11 @@ class Scheduler {
       const task = current();
       if (!task || !Number.isFinite(value)) return;
       task.progress = Math.max(0, Math.min(99, value));
+      const now = Date.now();
+      if (now - (this.lastSaved.get(id) || 0) >= 2000) {
+        this.persist(task);
+        this.lastSaved.set(id, now);
+      }
       this.progress(task);
     };
     try {
