@@ -73,7 +73,8 @@ test('batch rename rejects duplicate destinations before touching files', () => 
     const preview = tools.previewRename(root, { type: 'index_remove' });
     assert.equal(preview.success, true);
     const result = tools.applyRename(root, { type: 'index_remove' });
-    assert.equal(result.success, true);
+    assert.equal(result.success, false);
+    assert.match(result.error, /整批未执行/);
     assert.equal(result.renamed, 0);
     assert.ok(result.errors.length >= 2);
     assert.equal(fs.existsSync(path.join(root, '01_A.mp4')), true);

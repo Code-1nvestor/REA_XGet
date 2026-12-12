@@ -855,7 +855,7 @@
   <div id="rename-modal">
     <div class="parse-dialog" style="width:640px;">
       <h3>批量修改文件名</h3>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">注意：当前操作不可逆，请先预览确认</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">请先核对预览。只要一个目标文件名冲突或无效，整批都不会执行。</div>
       <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;">
         <input type="text" id="rn-dir" readonly placeholder="未选择目录" style="flex:1;font-size:12px;" />
         <button class="btn-default btn-small" id="rn-choose">选择目录</button>
@@ -877,7 +877,7 @@
       <div style="display:flex;gap:8px;margin-bottom:10px;">
         <button class="btn-default btn-small" id="rn-preview">预览</button>
         <button class="btn-primary btn-small" id="rn-apply" disabled>应用重命名</button>
-        <span id="rn-count" style="font-size:12px;color:var(--text-muted);align-self:center;"></span>
+        <span id="rn-count" role="status" style="font-size:12px;color:var(--text-muted);align-self:center;"></span>
       </div>
       <div id="rn-list" style="max-height:260px;overflow-y:auto;border:1px solid var(--border);border-radius:4px;padding:6px;font-size:12px;">
         <div style="color:var(--text-muted);padding:12px;text-align:center;">选择目录并点击预览</div>
