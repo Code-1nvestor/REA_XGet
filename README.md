@@ -1,5 +1,9 @@
 # XGet Clone
 
+## 第一阶段稳定性开发分支
+
+当前开发分支为 `codex/phase1-stability`，Windows 本地验收待完成。接续开发先看 [项目进度](docs/PROJECT_STATUS.md)，再按 [Windows 隔离验收说明](docs/WINDOWS_ACCEPTANCE_PHASE1.md) 操作。需要 Node.js 24 LTS 和 Electron 45.7.0。下方旧版安装、测试与发布记录保留作历史参考。
+
 Aigosoft XGet (Video Converter Pro) 的洁净室重实现。
 
 > **2026-10-24 审查基线：** 当前仍有文件覆盖、下载任务管理及安全方面的未修复问题。下方原始开发状态表不等于完整验收结果；接手项目请先阅读 [当前项目状态](docs/PROJECT_STATUS.md)、[版本管理说明](docs/VERSION_CONTROL.md) 和 [协作约定](AGENTS.md)。本地 Git 基线用于保存现状，未修复软件源码。
